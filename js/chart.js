@@ -1,5 +1,5 @@
 // Lightweight interactive SVG charts. Tap a point or a bar to read its value.
-import { esc, fmtNumber } from './ui.js?v=3';
+import { esc, fmtNumber } from './ui.js?v=4';
 
 const pad = { top: 14, right: 8, bottom: 22, left: 34 };
 

@@ -1,5 +1,5 @@
 // Live workout. Every tap saves at once; nothing is lost if the app closes.
-import { getState } from '../store.js?v=3';
+import { getState } from '../store.js?v=4';
 import {
   e1rm,
   fmtWeight,
@@ -7,12 +7,13 @@ import {
   previousPerformance,
   toDisplayWeight,
   unitLabel,
-} from '../selectors.js?v=3';
+} from '../selectors.js?v=4';
 import {
   addSessionExercise,
   addSet,
   discardWorkout,
   finishWorkout,
+  linkSuperset,
   moveSessionExercise,
   removeSessionExercise,
   removeSet,
@@ -25,12 +26,13 @@ import {
   skipSessionExercise,
   toggleDropSet,
   toggleSet,
-} from '../actions.js?v=3';
-import { startRest, stopRest } from '../rest.js?v=3';
-import { clockSeconds, relativeDay } from '../date.js?v=3';
-import { confirmDialog, esc, haptic, icon, openSheet, toast } from '../ui.js?v=3';
-import { navigate } from '../router.js?v=3';
-import { openExercisePicker, openRestPicker, openTextSheet } from './shared.js?v=3';
+  unlinkSuperset,
+} from '../actions.js?v=4';
+import { startRest, stopRest } from '../rest.js?v=4';
+import { clockSeconds, relativeDay } from '../date.js?v=4';
+import { confirmDialog, esc, fmtNumber, haptic, icon, openSheet, toast } from '../ui.js?v=4';
+import { navigate } from '../router.js?v=4';
+import { openExercisePicker, openRestPicker, openTextSheet } from './shared.js?v=4';
 
 // Values typed but not yet committed, so a repaint never eats a keystroke.
 const pending = new Map();
@@ -102,6 +104,24 @@ function hasNewPR(state, exercise, date) {
   );
 }
 
+/** How today's best set compares with the last session, by estimated 1RM. */
+function compareText(state, exercise, date) {
+  const prev = previousPerformance(state, exercise.name, date);
+  if (!prev?.best?.score) return null;
+  const done = (exercise.sets || []).filter((set) => set.done && !set.drop && set.weight > 0);
+  if (!done.length) return null;
+  const best = done.reduce((max, set) => Math.max(max, e1rm(set.weight, set.reps) || 0), 0);
+  if (!best) return null;
+  const delta = Math.round((toDisplayWeight(state, best) - toDisplayWeight(state, prev.best.score)) * 10) / 10;
+  if (Math.abs(delta) < 0.1) return { tone: 'same', text: 'Matched last time' };
+  return {
+    tone: delta > 0 ? 'up' : 'down',
+    text: `${delta > 0 ? '+' : '−'}${Math.abs(delta)} ${unitLabel(state)} vs last time`,
+  };
+}
+
+const groupLetter = (group) => (Number(group) > 0 ? String.fromCharCode(64 + Number(group)) : '');
+
 function setRowHTML(state, exerciseIndex, exercise, set, setIndex) {
   const weightKey = `${exerciseIndex}:${setIndex}:weight`;
   const repsKey = `${exerciseIndex}:${setIndex}:reps`;
@@ -133,8 +153,12 @@ function setRowHTML(state, exerciseIndex, exercise, set, setIndex) {
 function exerciseCard(state, exercise, index) {
   const pr = hasNewPR(state, exercise, state.session.date);
   const prev = prevText(state, exercise, state.session.date);
+  const cmp = compareText(state, exercise, state.session.date);
   const rest = Number(exercise.rest) || state.settings.restTimer || 90;
-  return `<article class="ex-card ${exercise.skipped ? 'is-skipped' : ''}" data-ex-card="${index}">
+  const superset = Number(exercise.superset) || 0;
+  return `<article class="ex-card ${exercise.skipped ? 'is-skipped' : ''} ${
+    superset ? 'is-superset' : ''
+  }" data-ex-card="${index}">
     <div class="ex-head">
       <button class="ex-tool drag" data-drag="${index}" aria-label="Hold and drag to reorder">${icon('grip', {
         size: 18,
@@ -143,6 +167,10 @@ function exerciseCard(state, exercise, index) {
         <p class="ex-name">${esc(exercise.name)} ${pr ? '<span class="pr-badge">PR</span>' : ''}</p>
         <p class="ex-meta">${esc(exercise.muscle || 'Full body')} · ${(exercise.sets || []).length} sets${
           exercise.skipped ? ' · skipped' : ''
+        }${
+          superset
+            ? ` · <span class="superset-tag">Superset ${groupLetter(superset)}</span>`
+            : ''
         }</p>
       </div>
       <div class="ex-tools">
@@ -154,9 +182,11 @@ function exerciseCard(state, exercise, index) {
 
     ${
       prev
-        ? `<div class="prev">${icon('clock', { size: 13 })}<span>Last time · ${esc(relativeDay(prev.date))} — <strong>${esc(
+        ? `<div class="prev">${icon('clock', { size: 13 })}<span class="grow">Last time · ${esc(relativeDay(prev.date))} — <strong>${esc(
             prev.text
-          )}</strong></span></div>`
+          )}</strong></span>${
+            cmp ? `<span class="cmp ${cmp.tone}">${esc(cmp.text)}</span>` : ''
+          }</div>`
         : `<div class="prev">${icon('clock', { size: 13 })}<span>First time logged. Set your baseline.</span></div>`
     }
 
@@ -311,23 +341,107 @@ function commitField(input, state) {
   }
 }
 
+function buildSummary(state, session) {
+  const stats = computeStats(session);
+  const prs = [];
+  let exerciseCount = 0;
+  let baseline = 0;
+  for (const exercise of session.exercises) {
+    const done = (exercise.sets || []).filter((set) => set.done && !set.drop && set.weight > 0);
+    if (!done.length) {
+      if ((exercise.sets || []).some((set) => set.done)) exerciseCount += 1;
+      continue;
+    }
+    exerciseCount += 1;
+    const bestSet = done.reduce(
+      (best, set) => (e1rm(set.weight, set.reps) > e1rm(best.weight, best.reps) ? set : best),
+      done[0]
+    );
+    const previous = previousPerformance(state, exercise.name, session.date);
+    if (!previous?.best?.score) {
+      baseline += 1;
+      continue;
+    }
+    if (e1rm(bestSet.weight, bestSet.reps) > previous.best.score) {
+      prs.push({ name: exercise.name, weight: bestSet.weight, reps: bestSet.reps });
+    }
+  }
+  return {
+    name: session.name,
+    date: session.date,
+    sets: stats.setsDone,
+    volume: stats.volume,
+    seconds: durationOf(session),
+    exercises: exerciseCount,
+    baseline,
+    prs,
+  };
+}
+
+function openSummary(summary) {
+  const unit = unitLabel(getState());
+  openSheet({
+    title: 'Workout complete',
+    subtitle: `${summary.name} · ${relativeDay(summary.date)}`,
+    body: `<div class="stack">
+      <div class="summary-hero">
+        <span class="summary-check">${icon('check', { size: 26, stroke: 2.4 })}</span>
+        <div>
+          <p class="summary-big">${summary.sets} sets</p>
+          <p class="small muted">Saved to your history</p>
+        </div>
+      </div>
+      <div class="stats-grid three">
+        <div class="stat"><div class="stat-value sm">${fmtNumber(toDisplayWeight(getState(), summary.volume), 0)}<span class="muted" style="font-size:11px"> ${esc(
+          unit
+        )}</span></div><div class="stat-label">Volume</div></div>
+        <div class="stat"><div class="stat-value sm">${summary.exercises}</div><div class="stat-label">Exercises</div></div>
+        <div class="stat"><div class="stat-value sm">${Math.max(1, Math.round(summary.seconds / 60))}<span class="muted" style="font-size:11px"> min</span></div><div class="stat-label">Duration</div></div>
+      </div>
+      ${
+        summary.prs.length
+          ? `<section class="card tight" style="box-shadow:none">
+              <p class="eyebrow" style="margin-bottom:6px">New personal records</p>
+              ${summary.prs
+                .map(
+                  (pr) => `<div class="row" style="padding:5px 0;gap:8px">
+                    <span class="setting-icon amber" style="width:26px;height:26px">${icon('trophy', { size: 14 })}</span>
+                    <span class="grow small">${esc(pr.name)}</span>
+                    <strong class="small tabular">${esc(fmtWeight(getState(), pr.weight))} × ${pr.reps}</strong>
+                  </div>`
+                )
+                .join('')}
+            </section>`
+          : summary.baseline
+            ? `<p class="hint">First numbers for ${summary.baseline} exercise${
+                summary.baseline === 1 ? '' : 's'
+              }. They are your baseline now.</p>`
+            : ''
+      }
+    </div>`,
+    actions: `<button class="btn primary block" data-sheet-close>Done</button>`,
+  });
+}
+
 function finishWorkoutFlow() {
   commitAllPending();
-  const session = getState().session;
+  const state = getState();
+  const session = state.session;
   if (!session) return;
   const stats = computeStats(session);
   if (!stats.setsDone) {
     toast('Log at least one set first.');
     return;
   }
+  const summary = buildSummary(state, session);
   if (!finishWorkout()) {
     toast('Could not save this workout.');
     return;
   }
   stopRest();
   haptic(18);
-  toast(`${session.name} saved · ${stats.setsDone} sets`);
   navigate('home');
+  window.setTimeout(() => openSummary(summary), 60);
 }
 
 function openExerciseMenu(index) {
@@ -343,6 +457,26 @@ function openExerciseMenu(index) {
         <span class="item-main"><span class="item-name" style="display:block">Replace exercise</span>
         <span class="item-meta" style="display:block">Keep the sets, change the movement</span></span>
       </button>
+      ${
+        index < (state.session?.exercises.length || 0) - 1
+          ? `<button class="list-item tappable" data-menu="superset">
+              <span class="setting-icon">${icon('swap', { size: 17 })}</span>
+              <span class="item-main"><span class="item-name" style="display:block">${
+                exercise.superset ? 'Link with next exercise again' : 'Superset with next exercise'
+              }</span>
+              <span class="item-meta" style="display:block">Do both back to back, then rest</span></span>
+            </button>`
+          : ''
+      }
+      ${
+        exercise.superset
+          ? `<button class="list-item tappable" data-menu="unsuperset">
+              <span class="setting-icon amber">${icon('x', { size: 17 })}</span>
+              <span class="item-main"><span class="item-name" style="display:block">Remove superset</span>
+              <span class="item-meta" style="display:block">Train this exercise on its own again</span></span>
+            </button>`
+          : ''
+      }
       <button class="list-item tappable" data-menu="note">
         <span class="setting-icon green">${icon('note', { size: 17 })}</span>
         <span class="item-main"><span class="item-name" style="display:block">${exercise.note ? 'Edit note' : 'Add note'}</span>
@@ -390,6 +524,16 @@ function openExerciseMenu(index) {
               toast('Exercise replaced.');
             },
           });
+          return;
+        }
+        if (action === 'superset') {
+          if (linkSuperset(index)) toast('Superset linked. Rest comes after the pair.');
+          close();
+          return;
+        }
+        if (action === 'unsuperset') {
+          unlinkSuperset(index);
+          close();
           return;
         }
         if (action === 'note') {
@@ -642,8 +786,26 @@ function bind(view) {
           toast(`New PR · ${exercise.name}`);
           haptic(24);
         }
-        const rest = Number(exercise.rest) || state.settings.restTimer || 0;
-        if (rest > 0) startRest(rest);
+        // in a superset the rest starts after the pair, not after each exercise
+        const live = getState();
+        const group = Number(exercise.superset) || 0;
+        const partner = group
+          ? (live.session?.exercises || []).find(
+              (entry, position) =>
+                position !== exerciseIndex &&
+                Number(entry.superset) === group &&
+                !entry.skipped &&
+                (entry.sets || []).some((entrySet) => !entrySet.done)
+            )
+          : null;
+        if (partner) {
+          stopRest();
+          toast(`Superset · ${partner.name} next`);
+          haptic(8);
+        } else {
+          const rest = Number(exercise.rest) || state.settings.restTimer || 0;
+          if (rest > 0) startRest(rest);
+        }
       }
       return;
     }
@@ -683,7 +845,7 @@ function bind(view) {
         title: 'Add exercise',
         subtitle: 'Search your library or type a new name.',
         onPick({ name, muscle }) {
-          addSessionExercise({ name, muscle, sets: 3, reps: '10' });
+          addSessionExercise({ name, muscle });
           toast(`${name} added.`);
         },
       });

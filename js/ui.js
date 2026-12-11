@@ -1,6 +1,6 @@
 // UI primitives: escaping, toasts, sheets, confirm dialogs, small widgets.
-import { icon } from './icons.js?v=3';
-export { icon } from './icons.js?v=3';
+import { icon } from './icons.js?v=4';
+export { icon } from './icons.js?v=4';
 
 export function esc(value) {
   return String(value ?? '')
@@ -177,6 +177,33 @@ export function haptic(ms = 8) {
   } catch {
     /* haptics are optional */
   }
+}
+
+/** Read an image file, downscale it and return a small JPEG data URL. */
+export function imageFileToDataUrl(file, { max = 900, quality = 0.7 } = {}) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const scale = Math.min(1, max / Math.max(image.width, image.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch (err) {
+        URL.revokeObjectURL(url);
+        reject(err);
+      }
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('That image could not be read.'));
+    };
+    image.src = url;
+  });
 }
 
 export function ring(value, { size = 62, stroke = 6, label = null } = {}) {

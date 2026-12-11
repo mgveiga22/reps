@@ -5,34 +5,43 @@ Static files only — it runs from GitHub Pages, opens offline, and keeps all da
 
 ## What it does
 
-- **Home** — greeting, today's workout, quick start, workout streak, workouts this month,
-  next rest day, daily habits and a rest-day screen when the plan says rest.
+- **Home** — custom or automatic greeting, today's workout, quick start, weekly goal ring,
+  workout streak, workouts this month, next rest day, daily habits, recent activity and a
+  rest-day screen when the plan says rest.
 - **Workouts** — several weekly programs (splits), any training/rest day, exercises with
-  sets, reps and rest, drag-free reordering, duplicate a day or a whole program, and a
-  searchable exercise library with alternatives.
+  sets, reps, rest and an optional target weight, drag-free reordering, duplicate a day or
+  a whole program, and a searchable exercise library with alternatives. A new workout
+  starts each exercise with its target weight, or with the top set of your last session
+  when no target is set.
 - **Live workout** — weight and reps for every set, one tap to complete a set, a drop-set
-  toggle on each set, automatic rest timer (30–180 s or custom), previous performance next
-  to each exercise, personal record badges, exercise notes, skip / replace / add exercises,
-  drag to reorder, workout duration, completion percentage and automatic saving after every
-  tap. The screen stays awake while a workout is open.
-- **Progress** — total workouts, volume, sets, minutes, streak, strength curve per exercise,
-  weekly volume, bodyweight, personal records, muscle groups, habit history (last 14 days
-  and a calendar per habit), a workout calendar (completed / scheduled / missed / rest) and
-  full history. Every chart has a time range: week, month, 3 months, year or all time.
+  toggle on each set, automatic rest timer (30–180 s or custom), previous performance with an
+  improved / matched / lower comparison, supersets (two exercises, rest after the pair),
+  personal record badges, exercise notes, skip / replace / add exercises, drag to reorder,
+  workout duration, completion percentage, automatic saving after every tap and a completion
+  summary with volume and new records. The screen stays awake while a workout is open.
+- **Progress** — a weekly report (workouts, volume, exercises, time, habits, new records and
+  the biggest strength gains), total workouts, volume, sets, minutes, streak, strength curve
+  per exercise, weekly volume, bodyweight, body measurements, progress photos, personal
+  records, muscle groups, habit history (last 14 days and a calendar per habit), a workout
+  calendar (completed / scheduled / missed / rest) and full history. Every chart has a time
+  range: week, month, 3 months, year or all time.
 - **Habits** — creatine, water, protein, sleep, steps and stretching by default. Counted or
   simple check habits, custom targets and units, chosen days, reminder times, streaks,
   monthly calendar and history in Progress, and an on/off switch for each habit.
-- **Settings** — name, photo, goal, kg/lb, light/dark/system theme, accent and button
-  colours (palettes or a custom picker), default rest timer, workout reminder, habit
-  management, JSON backup and restore, CSV export, and a confirmed reset.
+- **Settings** — name, photo, greeting, goal, kg/lb, light/dark/system theme, accent and
+  button colours (palettes or a custom picker), default rest timer, weekly workout goal,
+  default sets and reps for new exercises, workout reminder, habit management, JSON backup
+  and restore, CSV export, the automatic daily recovery point, and a confirmed reset.
 
 ## Data
 
 Everything is stored in `localStorage` under `reps.state.v2` on this device and browser.
-Export a JSON backup from **Settings → Data** before clearing browser data. Import checks
-the file before it replaces anything. The app asks the browser for persistent storage and
-shows a reminder on Home when no backup was saved in 14 days. Settings shows the last
-backup date.
+Progress photos live in `reps.photos.v1` (compressed, so a workout tap never rewrites them)
+and a daily recovery point is kept in `reps.autobackup.v1`. Export a JSON backup from
+**Settings → Data** before clearing browser data; it includes photos. Import checks the file
+before it replaces anything. The app asks the browser for persistent storage and shows a
+reminder on Home when no backup was saved in 14 days. Settings shows the last backup date and
+the automatic recovery point with a restore button.
 
 Old Reps data (`reps.state.v1`, the two-profile version) is migrated automatically on the
 first load: the active profile becomes your data, its workout history is converted to
@@ -55,8 +64,8 @@ All paths are relative, so the app also works from a repository subpath.
 When you change any JavaScript file, bump the version in two places so browsers and the
 service worker never mix old and new modules:
 
-1. `?v=3` in the imports and in `index.html` (`js/app.js?v=3`).
-2. `CACHE` in `sw.js` (`reps-cache-v6`).
+1. `?v=4` in the imports and in `index.html` (`js/app.js?v=4`).
+2. `CACHE` in `sw.js` (`reps-cache-v9`).
 
 ## Limits
 

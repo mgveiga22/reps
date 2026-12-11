@@ -1,5 +1,5 @@
-// Progress — statistics, charts, personal records and history.
-import { getState } from '../store.js?v=3';
+// Progress — statistics, charts, personal records, measurements and history.
+import { getState, loadPhotos, MEASURE_FIELDS, MEASURE_LABELS } from '../store.js?v=4';
 import {
   RANGES,
   bodyweightSeries,
@@ -11,6 +11,7 @@ import {
   habitStats,
   habitStreak,
   logEntriesBetween,
+  measurementSummary,
   monthStats,
   muscleBreakdown,
   personalRecords,
@@ -20,14 +21,41 @@ import {
   totals,
   unitLabel,
   volumeSeries,
+  weeklyReport,
   workoutHistory,
   workoutStreak,
-} from '../selectors.js?v=3';
-import { deleteWorkout, removeBodyweight, saveWorkoutNotes, setBodyweight } from '../actions.js?v=3';
-import { addMonths, formatDate, formatDuration, parseKey, startOfMonth, todayKey, WEEKDAYS_SHORT } from '../date.js?v=3';
-import { confirmDialog, esc, fmtNumber, icon, openSheet, requestRender, toast } from '../ui.js?v=3';
-import { barChart, bindCharts, distribution, lineChart } from '../chart.js?v=3';
-import { openDaySheet, openHabitSheet, openTextSheet } from './shared.js?v=3';
+} from '../selectors.js?v=4';
+import {
+  addPhoto,
+  deleteWorkout,
+  removeBodyweight,
+  removeMeasurements,
+  removePhoto,
+  saveWorkoutNotes,
+  setBodyweight,
+  setMeasurements,
+} from '../actions.js?v=4';
+import {
+  addMonths,
+  formatDate,
+  formatDuration,
+  parseKey,
+  startOfMonth,
+  todayKey,
+  WEEKDAYS_SHORT,
+} from '../date.js?v=4';
+import {
+  confirmDialog,
+  esc,
+  fmtNumber,
+  icon,
+  imageFileToDataUrl,
+  openSheet,
+  requestRender,
+  toast,
+} from '../ui.js?v=4';
+import { barChart, bindCharts, distribution, lineChart } from '../chart.js?v=4';
+import { openDaySheet, openHabitSheet, openTextSheet } from './shared.js?v=4';
 
 let range = 'month';
 let selectedExercise = null;
@@ -180,6 +208,94 @@ function openBodyweightSheet() {
   });
 }
 
+function openMeasureSheet() {
+  const state = getState();
+  const today = todayKey();
+  const current = state.logs.measurements[today] || {};
+  const latest = measurementSummary(state).latest;
+  const valueOf = (field) => current[field] ?? latest?.values[field] ?? '';
+  openSheet({
+    title: 'Body measurements',
+    subtitle: 'In centimetres. Leave a field empty to skip it.',
+    body: `<div class="stack">
+      <div class="measure-grid">
+        ${MEASURE_FIELDS.map(
+          (field) => `<div class="field">
+            <label class="field-label" for="m-${field}">${esc(MEASURE_LABELS[field])}</label>
+            <input id="m-${field}" class="input" type="number" min="5" max="300" step="0.5"
+              inputmode="decimal" data-measure="${field}" value="${valueOf(field)}" placeholder="cm" />
+          </div>`
+        ).join('')}
+      </div>
+      <p class="hint">Measured at the same time of day, relaxed, gives the clearest trend.</p>
+    </div>`,
+    actions: `<button class="btn ghost" data-sheet-close>Cancel</button>
+      ${current && Object.keys(current).length ? '<button class="btn danger" data-measure-clear>Clear today</button>' : ''}
+      <button class="btn primary" data-measure-save>Save</button>`,
+    onMount(sheet, close) {
+      const clear = sheet.querySelector('[data-measure-clear]');
+      if (clear) {
+        clear.addEventListener('click', async () => {
+          const ok = await confirmDialog({
+            title: "Clear today's measurements?",
+            message: 'The numbers saved today are removed. Other days stay.',
+            confirmLabel: 'Clear',
+            danger: true,
+          });
+          if (!ok) return;
+          removeMeasurements(today);
+          close();
+          toast('Today’s measurements cleared.');
+        });
+      }
+      sheet.querySelector('[data-measure-save]').addEventListener('click', () => {
+        const patch = {};
+        let any = false;
+        sheet.querySelectorAll('[data-measure]').forEach((input) => {
+          const value = Number(String(input.value).replace(',', '.'));
+          patch[input.dataset.measure] = Number.isFinite(value) && value > 0 ? value : 0;
+          if (patch[input.dataset.measure] > 0) any = true;
+        });
+        if (!any) {
+          toast('Enter at least one measurement.');
+          return;
+        }
+        if (!setMeasurements(today, patch)) {
+          toast('Could not save those measurements.');
+          return;
+        }
+        close();
+        toast('Measurements saved.');
+      });
+    },
+  });
+}
+
+function openPhotoSheet(photo) {
+  openSheet({
+    title: 'Progress photo',
+    subtitle: formatDate(photo.date, { day: 'numeric', month: 'long', year: 'numeric' }),
+    body: `<img class="photo-full" src="${esc(photo.data)}" alt="Progress photo from ${esc(photo.date)}" />
+      ${photo.note ? `<p class="small" style="margin-top:10px">${esc(photo.note)}</p>` : ''}`,
+    actions: `<button class="btn ghost" data-sheet-close>Close</button>
+      <button class="btn danger" data-photo-delete>Delete photo</button>`,
+    onMount(sheet, close) {
+      sheet.querySelector('[data-photo-delete]').addEventListener('click', async () => {
+        const ok = await confirmDialog({
+          title: 'Delete this photo?',
+          message: 'The photo is removed from this device. This cannot be undone.',
+          confirmLabel: 'Delete',
+          danger: true,
+        });
+        if (!ok) return;
+        removePhoto(photo.id);
+        close();
+        toast('Photo deleted.');
+      });
+    },
+  });
+}
+
 export function renderProgress(view, state) {
   if (!chartsBound) {
     bindCharts(view);
@@ -196,6 +312,18 @@ export function renderProgress(view, state) {
   const history = workoutHistory(state);
   const prs = personalRecords(state);
   const weight = bodyweightSummary(state);
+  const report = weeklyReport(state, today);
+  const measures = measurementSummary(state);
+  const photos = loadPhotos();
+  const goalPct = Math.min(100, report.goalPct);
+  const consistency =
+    report.completed >= report.goal
+      ? 'Weekly goal reached. That is a strong week.'
+      : report.completed
+        ? `${report.goal - report.completed} more workout${
+            report.goal - report.completed === 1 ? '' : 's'
+          } to reach your weekly goal.`
+        : 'No workouts logged this week yet. Start with one session.';
 
   const names = exerciseNames(state);
   if (!selectedExercise || !names.includes(selectedExercise)) {
@@ -257,9 +385,75 @@ export function renderProgress(view, state) {
           </div>
         </div>
         <p class="tiny muted" style="margin-top:12px">
-          This month: ${month.completed}${month.scheduled ? ` of ${month.scheduled} planned` : ''} workouts.
-          ${all.volume ? `${volumeLabel(state, all.volume)} lifted in total.` : ''}
+          ${
+            month.scheduled
+              ? `This month: ${month.completed} of ${month.scheduled} planned workouts.`
+              : 'No planned workouts before today in this month.'
+          }
+          ${all.volume ? ` ${volumeLabel(state, all.volume)} lifted in total.` : ''}
         </p>
+      </section>
+
+      <section class="card">
+        <div class="between" style="align-items:flex-start">
+          <div>
+            <p class="eyebrow">Weekly report</p>
+            <h2 class="card-title" style="margin-top:3px">This week</h2>
+          </div>
+          <span class="pill ${goalPct >= 100 ? 'green' : 'accent'}">${icon('target', {
+            size: 12,
+          })}${report.completed}/${report.goal}</span>
+        </div>
+        <div class="progress thin" style="margin:10px 0 12px"><span style="width:${goalPct}%"></span></div>
+        <div class="report-grid">
+          <div class="report-item">
+            <p class="report-value">${report.completed}<span class="muted">/${report.planned || '—'}</span></p>
+            <p class="report-label">Workouts done</p>
+          </div>
+          <div class="report-item">
+            <p class="report-value">${fmtNumber(toDisplayWeight(state, report.volume), 0)}</p>
+            <p class="report-label">Volume ${esc(unit)}</p>
+          </div>
+          <div class="report-item">
+            <p class="report-value">${report.exercises}</p>
+            <p class="report-label">Exercises done</p>
+          </div>
+          <div class="report-item">
+            <p class="report-value">${report.minutes}<span class="muted"> min</span></p>
+            <p class="report-label">Time trained</p>
+          </div>
+          <div class="report-item">
+            <p class="report-value">${report.habitPct}<span class="muted">%</span></p>
+            <p class="report-label">Habits</p>
+          </div>
+          <div class="report-item">
+            <p class="report-value">${report.prs}</p>
+            <p class="report-label">New records</p>
+          </div>
+        </div>
+        ${
+          report.improvements.length
+            ? `<div class="divider"></div>
+              <p class="field-label">Biggest strength gains</p>
+              ${report.improvements
+                .map(
+                  (gain) => `<div class="between" style="padding:5px 0;gap:10px">
+                    <span class="small grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(
+                      gain.name
+                    )}</span>
+                    <span class="tiny muted tabular">${fmtNumber(gain.before, 1)} → ${fmtNumber(
+                      gain.after,
+                      1
+                    )} ${esc(unit)}</span>
+                    <span class="pill green">+${fmtNumber(gain.delta, 1)}</span>
+                  </div>`
+                )
+                .join('')}`
+            : ''
+        }
+        <p class="small muted" style="margin-top:10px">${esc(consistency)}${
+          report.prs ? ` ${report.prs} new personal record${report.prs === 1 ? '' : 's'}.` : ''
+        }</p>
       </section>
 
       <div class="segmented" role="group" aria-label="Time range">
@@ -373,6 +567,71 @@ export function renderProgress(view, state) {
               : ''
           }
         </div>
+      </section>
+
+      <section class="card">
+        <div class="between" style="align-items:flex-start">
+          <div>
+            <h2 class="card-title">Measurements</h2>
+            <p class="item-meta">${
+              measures.latest
+                ? `Last updated ${esc(formatDate(measures.latest.key, { day: 'numeric', month: 'short' }))}`
+                : 'No measurements yet'
+            }</p>
+          </div>
+          <button class="btn small ghost" data-measure>${icon('pencil', { size: 14 })}${
+            measures.latest ? 'Update' : 'Add'
+          }</button>
+        </div>
+        ${
+          measures.fields.length
+            ? `<div class="stats-grid three" style="margin-top:12px">${measures.fields
+                .map(
+                  (item) => `<div class="stat">
+                    <div class="stat-value sm">${fmtNumber(item.value, 1)}<span class="muted" style="font-size:10.5px"> cm</span></div>
+                    <div class="stat-label">${esc(MEASURE_LABELS[item.field] || item.field)}${
+                      item.delta ? ` · ${item.delta > 0 ? '+' : ''}${fmtNumber(item.delta, 1)}` : ''
+                    }</div>
+                  </div>`
+                )
+                .join('')}</div>`
+            : `<p class="hint" style="padding:8px 0 2px">Add waist, chest or arm size to follow the change over time.</p>`
+        }
+        ${
+          measures.entries.length > 1
+            ? `<p class="tiny muted" style="margin-top:10px">${measures.entries.length} entries since ${esc(
+                formatDate(measures.entries[measures.entries.length - 1].key, { day: 'numeric', month: 'short' })
+              )}.</p>`
+            : ''
+        }
+      </section>
+
+      <section class="card">
+        <div class="between">
+          <div>
+            <h2 class="card-title">Progress photos</h2>
+            <p class="item-meta">${photos.length} photo${photos.length === 1 ? '' : 's'} on this device</p>
+          </div>
+          <button class="btn small ghost" data-add-photo>${icon('plus', { size: 15 })}Add</button>
+        </div>
+        <input id="photo-file" type="file" accept="image/*" hidden />
+        <div class="photo-grid" style="margin-top:12px">
+          <button class="photo-tile photo-add" data-add-photo aria-label="Add a progress photo">
+            ${icon('plus', { size: 22 })}<span>Add photo</span>
+          </button>
+          ${photos
+            .slice(0, 9)
+            .map(
+              (photo) => `<button class="photo-tile" data-open-photo="${photo.id}" aria-label="Photo from ${esc(
+                formatDate(photo.date, { day: 'numeric', month: 'short' })
+              )}">
+                <img src="${esc(photo.data)}" alt="Progress photo from ${esc(photo.date)}" loading="lazy" />
+                <span class="photo-date">${esc(formatDate(photo.date, { day: 'numeric', month: 'short' }))}</span>
+              </button>`
+            )
+            .join('')}
+        </div>
+        <p class="tiny muted" style="margin-top:10px">Photos stay on this device and are included in a JSON backup.</p>
       </section>
 
       <section class="card">
@@ -545,7 +804,27 @@ export function renderProgress(view, state) {
       </section>
     </div>`;
 
-  view.onchange = (event) => {
+  view.onchange = async (event) => {
+    if (event.target.id === 'photo-file') {
+      const [file] = event.target.files || [];
+      event.target.value = '';
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        toast('Pick an image file.');
+        return;
+      }
+      try {
+        const data = await imageFileToDataUrl(file, { max: 900, quality: 0.62 });
+        if (!addPhoto({ data })) {
+          toast('Could not save that photo. This browser’s storage may be full.');
+          return;
+        }
+        toast('Photo added.');
+      } catch (err) {
+        toast(err.message || 'That photo could not be read.');
+      }
+      return;
+    }
     const select = event.target.closest('[data-exercise]');
     if (!select) return;
     selectedExercise = select.value;
@@ -592,6 +871,27 @@ export function renderProgress(view, state) {
     const menu = target.closest('[data-history-menu]');
     if (menu) {
       openWorkoutMenu(menu.dataset.historyMenu);
+      return;
+    }
+
+    if (target.closest('[data-measure]')) {
+      openMeasureSheet();
+      return;
+    }
+
+    if (target.closest('[data-add-photo]')) {
+      if (loadPhotos().length >= 40) {
+        toast('You can keep 40 photos here. Delete one first.');
+        return;
+      }
+      view.querySelector('#photo-file')?.click();
+      return;
+    }
+
+    const photoButton = target.closest('[data-open-photo]');
+    if (photoButton) {
+      const photo = loadPhotos().find((entry) => entry.id === photoButton.dataset.openPhoto);
+      if (photo) openPhotoSheet(photo);
       return;
     }
 

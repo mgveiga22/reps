@@ -1,7 +1,7 @@
 // Rest timer between sets. It lives in the app shell so it keeps counting
 // while you scroll or move between screens.
-import { clockSeconds } from './date.js?v=3';
-import { haptic, toast } from './ui.js?v=3';
+import { clockSeconds } from './date.js?v=4';
+import { haptic, toast } from './ui.js?v=4';
 
 let endsAt = 0;
 let duration = 0;

@@ -1,6 +1,6 @@
 // Persistence + schema for all personal data (one user, many settings).
 // One LocalStorage key holds everything. Old v1 (two profiles) is migrated once.
-import { isValidKey, todayKey } from './date.js?v=3';
+import { isValidKey, todayKey } from './date.js?v=4';
 
 // Appearance defaults are duplicated here as plain values so the store never
 // imports the theme module (that would create a circular dependency).
@@ -26,6 +26,18 @@ export const MUSCLES = [
 export const EQUIPMENT = ['Barbell', 'Dumbbell', 'Machine', 'Cable', 'Bodyweight', 'Kettlebell', 'Bands', 'Other'];
 export const GOALS = ['Build muscle', 'Get stronger', 'Lose fat', 'Stay consistent', 'Feel healthier'];
 export const HABIT_ICONS = ['target', 'droplet', 'flame', 'moon', 'trend', 'activity', 'sparkles', 'timer', 'scale'];
+export const MEASURE_FIELDS = ['chest', 'waist', 'hips', 'arm', 'thigh', 'neck'];
+export const MEASURE_LABELS = {
+  chest: 'Chest',
+  waist: 'Waist',
+  hips: 'Hips',
+  arm: 'Arm',
+  thigh: 'Thigh',
+  neck: 'Neck',
+};
+const PHOTOS_KEY = 'reps.photos.v1';
+const PHOTO_LIMIT = 40;
+const AUTO_BACKUP_KEY = 'reps.autobackup.v1';
 
 export const uid = (prefix = 'id') =>
   `${prefix}_${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 8)}`;
@@ -183,6 +195,10 @@ export function createDefaultState() {
       button: APPEARANCE_DEFAULTS.button,
       goal: GOALS[0],
       customGoal: '',
+      greeting: '',
+      weeklyGoal: 3,
+      defaultSets: 3,
+      defaultReps: '10',
       restTimer: 90,
       workoutReminder: '18:00',
       workoutReminderEnabled: false,
@@ -191,7 +207,7 @@ export function createDefaultState() {
     splits: [split],
     library: starterLibrary(),
     habits: defaultHabits(),
-    logs: { workouts: {}, habits: {}, bodyweight: {} },
+    logs: { workouts: {}, habits: {}, bodyweight: {}, measurements: {} },
     session: null,
     archive: null,
   };
@@ -224,6 +240,7 @@ function normalizeLogExercise(raw, index = 0) {
     muscle: MUSCLES.includes(raw.muscle) ? raw.muscle : 'Full body',
     note: multiline(raw.note, 400),
     rest: Math.round(clampNum(raw.rest, 0, 600, 90)),
+    superset: Math.round(clampNum(raw.superset, 0, 9, 0)),
     sets,
   };
 }
@@ -239,6 +256,8 @@ export function normalizePlanExercise(raw, index = 0) {
     sets: Math.round(clampNum(raw.sets, 1, 20, 3)),
     reps: text(raw.reps, 24) || '10',
     rest: Math.round(clampNum(raw.rest, 0, 600, 90)),
+    targetWeight: clampNum(raw.targetWeight, 0, 2000, 0),
+    superset: Math.round(clampNum(raw.superset, 0, 9, 0)),
     note: multiline(raw.note, 400),
   };
 }
@@ -300,7 +319,7 @@ function normalizeHabit(raw) {
 }
 
 function normalizeLogs(raw) {
-  const logs = { workouts: {}, habits: {}, bodyweight: {} };
+  const logs = { workouts: {}, habits: {}, bodyweight: {}, measurements: {} };
   if (!raw || typeof raw !== 'object') return logs;
 
   if (raw.workouts && typeof raw.workouts === 'object') {
@@ -352,6 +371,19 @@ function normalizeLogs(raw) {
       if (n > 0) logs.bodyweight[key] = n;
     }
   }
+
+  if (raw.measurements && typeof raw.measurements === 'object') {
+    for (const [key, entry] of Object.entries(raw.measurements)) {
+      if (!isValidKey(key) || !entry || typeof entry !== 'object') continue;
+      const clean = {};
+      for (const field of MEASURE_FIELDS) {
+        const raw = Number(entry[field]);
+        if (!Number.isFinite(raw) || raw <= 0) continue;
+        clean[field] = Math.min(300, Math.max(5, Math.round(raw * 100) / 100));
+      }
+      if (Object.keys(clean).length) logs.measurements[key] = clean;
+    }
+  }
   return logs;
 }
 
@@ -370,6 +402,10 @@ function normalizeSettings(raw) {
     button: hexColor(raw.button, base.button),
     goal,
     customGoal: text(raw.customGoal, 80),
+    greeting: text(raw.greeting, 40),
+    weeklyGoal: Math.round(clampNum(raw.weeklyGoal, 1, 7, base.weeklyGoal)),
+    defaultSets: Math.round(clampNum(raw.defaultSets, 1, 20, base.defaultSets)),
+    defaultReps: text(raw.defaultReps, 24) || base.defaultReps,
     restTimer: Math.round(clampNum(raw.restTimer, 0, 600, 90)),
     workoutReminder: timeValue(raw.workoutReminder, '18:00'),
     workoutReminderEnabled: Boolean(raw.workoutReminderEnabled),
@@ -392,6 +428,32 @@ function normalizeSession(raw) {
     notes: multiline(raw.notes, 600),
     exercises,
   };
+}
+
+function normalizePhotos(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  return raw
+    .filter(
+      (photo) =>
+        photo &&
+        typeof photo === 'object' &&
+        typeof photo.id === 'string' &&
+        typeof photo.data === 'string' &&
+        photo.data.startsWith('data:image/')
+    )
+    .map((photo) => ({
+      id: photo.id.slice(0, 60),
+      date: isValidKey(photo.date) ? photo.date : todayKey(),
+      note: text(photo.note, 120),
+      data: photo.data,
+    }))
+    .filter((photo) => {
+      if (seen.has(photo.id)) return false;
+      seen.add(photo.id);
+      return true;
+    })
+    .slice(0, PHOTO_LIMIT);
 }
 
 /** Validate + repair an arbitrary object as v2 state. Never throws. */
@@ -453,7 +515,7 @@ export function validateStateObject(raw) {
 
   state.session = normalizeSession(raw.session);
   state.archive = raw.archive && typeof raw.archive === 'object' ? raw.archive : null;
-  return { ok: true, state };
+  return { ok: true, state, photos: normalizePhotos(raw.photos) };
 }
 
 export function parseBackup(textContent) {
@@ -667,6 +729,7 @@ export function subscribe(fn) {
 export function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    writeAutoBackup();
     return true;
   } catch (err) {
     console.error('Could not save to LocalStorage.', err);
@@ -709,9 +772,90 @@ export function buildBackup() {
     library: state.library,
     habits: state.habits,
     logs: state.logs,
+    photos: loadPhotos(),
     session: state.session,
     archive: state.archive,
   };
+}
+
+// ---------------------------------------------------------------- photos
+// Progress photos are large, so they live in their own key. Every workout tap
+// saves the main state; it must not rewrite a few megabytes of images.
+
+export function loadPhotos() {
+  try {
+    return normalizePhotos(JSON.parse(localStorage.getItem(PHOTOS_KEY) || '[]'));
+  } catch {
+    return [];
+  }
+}
+
+export function savePhotos(list) {
+  try {
+    localStorage.setItem(PHOTOS_KEY, JSON.stringify(normalizePhotos(list)));
+    return true;
+  } catch (err) {
+    console.error('Could not save photos.', err);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- auto backup
+// One recovery point for each day, kept in this browser. It helps against a
+// mistake in the app; a JSON export is still the only guard against data loss.
+
+function writeAutoBackup() {
+  try {
+    const today = todayKey();
+    const raw = localStorage.getItem(AUTO_BACKUP_KEY);
+    const info = raw ? JSON.parse(raw) : null;
+    if (info?.at === today) return;
+    localStorage.setItem(
+      AUTO_BACKUP_KEY,
+      JSON.stringify({ at: today, data: JSON.stringify(state) })
+    );
+  } catch {
+    /* storage may be full; the main save already succeeded */
+  }
+}
+
+export function autoBackupInfo() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(AUTO_BACKUP_KEY) || 'null');
+    if (!raw || typeof raw !== 'object') return null;
+    if (!isValidKey(raw.at) || typeof raw.data !== 'string') return null;
+    const parsed = JSON.parse(raw.data);
+    return {
+      at: raw.at,
+      workouts: Object.keys(parsed?.logs?.workouts || {}).length,
+      habits: Array.isArray(parsed?.habits) ? parsed.habits.length : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Put the day's automatic backup back in place. Returns a result object. */
+export function restoreAutoBackup() {
+  let raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(AUTO_BACKUP_KEY) || 'null');
+  } catch {
+    raw = null;
+  }
+  if (!raw?.data) return { ok: false, error: 'There is no automatic backup to restore yet.' };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.data);
+  } catch {
+    return { ok: false, error: 'The automatic backup could not be read.' };
+  }
+  const result = validateStateObject(parsed);
+  if (!result.ok) return result;
+  state = result.state;
+  persist();
+  for (const fn of listeners) fn(state);
+  return { ok: true, at: raw.at };
 }
 
 // ---------------------------------------------------------------- backup nudge

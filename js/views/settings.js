@@ -1,13 +1,23 @@
 // Settings: personalisation, appearance, workouts, habits, notifications, data.
-import { GOALS, buildBackup, lastBackup, markBackup, parseBackup, replaceState } from '../store.js?v=3';
-import { resetAllData, resetHistory, setSettings, updateHabit } from '../actions.js?v=3';
-import { workoutHistory } from '../selectors.js?v=3';
-import { notificationState, requestNotificationPermission } from '../reminders.js?v=3';
-import { PALETTES } from '../theme.js?v=3';
-import { confirmDialog, esc, icon, openSheet, requestRender, toast } from '../ui.js?v=3';
-import { formatDate, timeLabel, todayKey, WEEKDAYS_SHORT } from '../date.js?v=3';
-import { navigate } from '../router.js?v=3';
-import { avatarHTML, openHabitEditor, openRestPicker, openTextSheet } from './shared.js?v=3';
+import {
+  GOALS,
+  autoBackupInfo,
+  buildBackup,
+  lastBackup,
+  markBackup,
+  parseBackup,
+  replaceState,
+  restoreAutoBackup,
+  savePhotos,
+} from '../store.js?v=4';
+import { resetAllData, resetHistory, setSettings, updateHabit } from '../actions.js?v=4';
+import { workoutHistory } from '../selectors.js?v=4';
+import { notificationState, requestNotificationPermission } from '../reminders.js?v=4';
+import { PALETTES } from '../theme.js?v=4';
+import { confirmDialog, esc, icon, imageFileToDataUrl, openSheet, requestRender, toast } from '../ui.js?v=4';
+import { formatDate, timeLabel, todayKey, WEEKDAYS_SHORT } from '../date.js?v=4';
+import { navigate } from '../router.js?v=4';
+import { avatarHTML, openHabitEditor, openRestPicker, openTextSheet } from './shared.js?v=4';
 
 const GOAL_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
@@ -35,36 +45,6 @@ function notificationCopy() {
     return { label: 'Blocked', text: 'Blocked. Allow notifications in your browser settings to turn them on.' };
   }
   return { label: 'Enable', text: 'Ask this browser for permission.' };
-}
-
-/** Downscale a chosen image and return a small JPEG data URL. */
-function readImageFile(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => {
-      try {
-        const max = 256;
-        const scale = Math.min(1, max / Math.max(image.width, image.height));
-        const width = Math.max(1, Math.round(image.width * scale));
-        const height = Math.max(1, Math.round(image.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        canvas.getContext('2d').drawImage(image, 0, 0, width, height);
-        URL.revokeObjectURL(url);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
-      } catch (err) {
-        URL.revokeObjectURL(url);
-        reject(err);
-      }
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('That image could not be read.'));
-    };
-    image.src = url;
-  });
 }
 
 function download(filename, content, type) {
@@ -145,6 +125,8 @@ async function importBackup(file) {
   });
   if (!ok) return;
   replaceState(result.state);
+  // photos live in their own key so the main save stays small
+  if (Array.isArray(result.photos) && result.photos.length) savePhotos(result.photos);
   navigate('home');
   toast(result.migrated ? 'Old backup imported and upgraded.' : 'Backup restored.');
 }
@@ -169,6 +151,99 @@ function openNameSheet(settings) {
       }
       toast('Name updated.');
       return true;
+    },
+  });
+}
+
+function openGreetingSheet(settings) {
+  openTextSheet({
+    title: 'Home greeting',
+    subtitle: 'Leave it empty to greet by the time of day.',
+    label: 'Greeting',
+    value: settings.greeting || '',
+    placeholder: 'e.g. Ready to train',
+    confirmLabel: 'Save',
+    onSave(value) {
+      if (!setSettings({ greeting: String(value || '').trim() })) {
+        toast('Could not save the greeting.');
+        return false;
+      }
+      toast(value.trim() ? 'Greeting updated.' : 'Greeting set to automatic.');
+      return true;
+    },
+  });
+}
+
+function openWeeklyGoalSheet(settings) {
+  openSheet({
+    title: 'Weekly workout goal',
+    subtitle: 'The number you aim to finish each week.',
+    body: `<div class="list">${[1, 2, 3, 4, 5, 6, 7]
+      .map(
+        (count) => `<button class="list-item tappable" data-goal-count="${count}">
+          <span class="item-main"><span class="item-name" style="display:block">${count} workout${
+            count === 1 ? '' : 's'
+          } a week</span></span>
+          ${
+            Number(settings.weeklyGoal) === count
+              ? `<span class="pill accent">${icon('check', { size: 12 })}Current</span>`
+              : `<span class="chev">${icon('chevronRight', { size: 17 })}</span>`
+          }
+        </button>`
+      )
+      .join('')}</div>`,
+    onMount(sheet, close) {
+      sheet.addEventListener('click', (event) => {
+        const pick = event.target.closest('[data-goal-count]');
+        if (!pick) return;
+        if (!setSettings({ weeklyGoal: Number(pick.dataset.goalCount) })) {
+          toast('Could not save the goal.');
+          return;
+        }
+        close();
+        toast('Weekly goal updated.');
+      });
+    },
+  });
+}
+
+function openDefaultsSheet(settings) {
+  openSheet({
+    title: 'New exercise defaults',
+    subtitle: 'Used when you add an exercise to a day or a workout.',
+    body: `<div class="field-row">
+      <div class="field">
+        <label class="field-label" for="default-sets">Sets</label>
+        <input id="default-sets" class="input" type="number" min="1" max="20" inputmode="numeric"
+          value="${settings.defaultSets}" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="default-reps">Reps</label>
+        <input id="default-reps" class="input" maxlength="24" value="${esc(settings.defaultReps)}"
+          placeholder="8-12" />
+      </div>
+    </div>`,
+    actions: `<button class="btn ghost" data-sheet-close>Cancel</button>
+      <button class="btn primary" data-defaults-save>Save</button>`,
+    onMount(sheet, close) {
+      sheet.querySelector('[data-defaults-save]').addEventListener('click', () => {
+        const sets = Number(sheet.querySelector('#default-sets').value);
+        const reps = sheet.querySelector('#default-reps').value.trim();
+        if (!Number.isFinite(sets) || sets < 1 || sets > 20) {
+          toast('Pick between 1 and 20 sets.');
+          return;
+        }
+        if (!reps) {
+          toast('Add a rep target.');
+          return;
+        }
+        if (!setSettings({ defaultSets: sets, defaultReps: reps })) {
+          toast('Could not save the defaults.');
+          return;
+        }
+        close();
+        toast('Defaults updated.');
+      });
     },
   });
 }
@@ -226,6 +301,7 @@ export function renderSettings(view, state) {
   const habits = state.habits;
   const enabledHabits = habits.filter((habit) => habit.enabled !== false).length;
   const notify = notificationCopy();
+  const auto = autoBackupInfo();
   const accent = settings.accent;
   const button = settings.button;
 
@@ -269,6 +345,16 @@ export function renderSettings(view, state) {
             <span class="item-meta" style="display:block">Shown in the greeting</span>
           </span>
           <span class="setting-value">${esc(settings.name)}</span>
+          <span class="chev">${icon('chevronRight', { size: 17 })}</span>
+        </button>
+        <button class="setting-row tappable" data-greeting>
+          <span class="setting-icon">${icon('sparkles', { size: 17 })}</span>
+          <span class="item-main">
+            <span class="item-name" style="display:block;font-size:14.5px">Home greeting</span>
+            <span class="item-meta" style="display:block">${esc(
+              settings.greeting || 'Automatic by time of day'
+            )}</span>
+          </span>
           <span class="chev">${icon('chevronRight', { size: 17 })}</span>
         </button>
         <button class="setting-row tappable" data-edit-goal>
@@ -357,6 +443,26 @@ export function renderSettings(view, state) {
             <span class="item-meta" style="display:block">Starts after each completed set</span>
           </span>
           <span class="setting-value">${settings.restTimer}s</span>
+          <span class="chev">${icon('chevronRight', { size: 17 })}</span>
+        </button>
+
+        <button class="setting-row tappable" data-weekly-goal>
+          <span class="setting-icon">${icon('target', { size: 17 })}</span>
+          <span class="item-main">
+            <span class="item-name" style="display:block;font-size:14.5px">Weekly workout goal</span>
+            <span class="item-meta" style="display:block">Used by the home ring and the weekly report</span>
+          </span>
+          <span class="setting-value">${settings.weeklyGoal}/week</span>
+          <span class="chev">${icon('chevronRight', { size: 17 })}</span>
+        </button>
+
+        <button class="setting-row tappable" data-default-ex>
+          <span class="setting-icon">${icon('dumbbell', { size: 17 })}</span>
+          <span class="item-main">
+            <span class="item-name" style="display:block;font-size:14.5px">New exercise defaults</span>
+            <span class="item-meta" style="display:block">Applied when you add an exercise</span>
+          </span>
+          <span class="setting-value">${settings.defaultSets} × ${esc(settings.defaultReps)}</span>
           <span class="chev">${icon('chevronRight', { size: 17 })}</span>
         </button>
 
@@ -476,6 +582,19 @@ export function renderSettings(view, state) {
           browser data or change phone.
         </p>
         <div class="list" style="margin-top:6px">
+          <button class="setting-row tappable" data-auto-restore>
+            <span class="setting-icon green">${icon('database', { size: 17 })}</span>
+            <span class="item-main">
+              <span class="item-name" style="display:block;font-size:14.5px">Automatic backup</span>
+              <span class="item-meta" style="display:block">${
+                auto
+                  ? `Recovery point saved ${esc(formatDate(auto.at, { day: 'numeric', month: 'short' }))} · ${auto.workouts} workouts`
+                  : 'Starts with your next change'
+              }</span>
+            </span>
+            ${auto ? `<span class="pill green">Restore</span>` : ''}
+            <span class="chev">${icon('chevronRight', { size: 17 })}</span>
+          </button>
           <button class="setting-row tappable" data-export-json>
             <span class="setting-icon">${icon('download', { size: 17 })}</span>
             <span class="item-main">
@@ -542,7 +661,7 @@ export function renderSettings(view, state) {
             <p class="card-title">Reps</p>
             <p class="small muted" style="margin-top:2px">Training &amp; habits, offline by design.</p>
           </div>
-          <span class="pill">Version 2.1</span>
+          <span class="pill">Version 2.2</span>
         </div>
         <div class="divider"></div>
         <p class="hint">
@@ -580,6 +699,37 @@ export function renderSettings(view, state) {
     }
     if (target.closest('[data-edit-goal]')) {
       openGoalSheet(settings);
+      return;
+    }
+    if (target.closest('[data-greeting]')) {
+      openGreetingSheet(settings);
+      return;
+    }
+    if (target.closest('[data-weekly-goal]')) {
+      openWeeklyGoalSheet(settings);
+      return;
+    }
+    if (target.closest('[data-default-ex]')) {
+      openDefaultsSheet(settings);
+      return;
+    }
+    if (target.closest('[data-auto-restore]')) {
+      if (!auto) {
+        toast('No automatic backup yet. It saves with your next change.');
+        return;
+      }
+      const ok = await confirmDialog({
+        title: 'Restore the automatic backup?',
+        message: `This replaces today's data with the recovery point saved on ${formatDate(
+          auto.at,
+          { day: 'numeric', month: 'short' }
+        )}. Export a backup first if you are not sure.`,
+        confirmLabel: 'Restore',
+        danger: true,
+      });
+      if (!ok) return;
+      const result = restoreAutoBackup();
+      toast(result.ok ? 'Automatic backup restored.' : result.error || 'Could not restore the backup.');
       return;
     }
 
@@ -708,7 +858,7 @@ export function renderSettings(view, state) {
         return;
       }
       try {
-        const dataUrl = await readImageFile(file);
+        const dataUrl = await imageFileToDataUrl(file, { max: 256, quality: 0.82 });
         if (!setSettings({ avatar: dataUrl })) toast('Could not save the photo. Storage may be full.');
         else toast('Photo updated.');
       } catch (err) {

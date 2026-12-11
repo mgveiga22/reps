@@ -5,12 +5,15 @@ import {
   updateSilently,
   replaceState,
   createDefaultState,
+  loadPhotos,
+  savePhotos,
   uid,
   starterSplit,
   MUSCLES,
-} from './store.js?v=3';
-import { isValidKey, todayKey } from './date.js?v=3';
-import { planForDate, previousPerformance, activeSplit } from './selectors.js?v=3';
+  MEASURE_FIELDS,
+} from './store.js?v=4';
+import { isValidKey, todayKey } from './date.js?v=4';
+import { planForDate, previousPerformance, activeSplit } from './selectors.js?v=4';
 
 const cleanName = (value, max = 80) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const cleanNote = (value, max = 600) => String(value ?? '').trim().slice(0, max);
@@ -49,6 +52,10 @@ export function setSettings(patch) {
       ...('button' in patch && /^#[0-9a-fA-F]{6}$/.test(patch.button) ? { button: patch.button.toLowerCase() } : {}),
       ...('goal' in patch ? { goal: cleanName(patch.goal, 40) } : {}),
       ...('customGoal' in patch ? { customGoal: cleanName(patch.customGoal, 80) } : {}),
+      ...('greeting' in patch ? { greeting: cleanName(patch.greeting, 40) } : {}),
+      ...('weeklyGoal' in patch ? { weeklyGoal: clampInt(patch.weeklyGoal, 1, 7, state.settings.weeklyGoal) } : {}),
+      ...('defaultSets' in patch ? { defaultSets: clampInt(patch.defaultSets, 1, 20, state.settings.defaultSets) } : {}),
+      ...('defaultReps' in patch ? { defaultReps: cleanReps(patch.defaultReps) } : {}),
       ...('restTimer' in patch ? { restTimer: clampInt(patch.restTimer, 0, 600, 90) } : {}),
       ...('workoutReminder' in patch ? { workoutReminder: patch.workoutReminder } : {}),
       ...('workoutReminderEnabled' in patch ? { workoutReminderEnabled: Boolean(patch.workoutReminderEnabled) } : {}),
@@ -64,7 +71,7 @@ export function resetAllData() {
 
 export function resetHistory() {
   return update((state) => {
-    state.logs = { workouts: {}, habits: {}, bodyweight: {} };
+    state.logs = { workouts: {}, habits: {}, bodyweight: {}, measurements: {} };
     state.session = null;
   });
 }
@@ -147,7 +154,11 @@ export function updateDay(splitId, weekday, patch) {
   });
 }
 
-export function addDayExercise(splitId, weekday, { name, muscle = 'Full body', sets = 3, reps = '10', rest = 90 } = {}) {
+export function addDayExercise(
+  splitId,
+  weekday,
+  { name, muscle = 'Full body', sets = 3, reps = '10', rest = 90, targetWeight = 0 } = {}
+) {
   const clean = cleanName(name, 80);
   if (!clean) return false;
   return update((state) => {
@@ -164,6 +175,7 @@ export function addDayExercise(splitId, weekday, { name, muscle = 'Full body', s
       sets: clampInt(sets, 1, 20, 3),
       reps: cleanReps(reps),
       rest: clampInt(rest, 0, 600, 90),
+      targetWeight: clampNum(targetWeight, 0, 2000, 0),
       note: '',
     });
   });
@@ -183,6 +195,7 @@ export function updateDayExercise(splitId, weekday, exerciseId, patch) {
     if ('sets' in patch) exercise.sets = clampInt(patch.sets, 1, 20, exercise.sets);
     if ('reps' in patch) exercise.reps = cleanReps(patch.reps);
     if ('rest' in patch) exercise.rest = clampInt(patch.rest, 0, 600, 90);
+    if ('targetWeight' in patch) exercise.targetWeight = clampNum(patch.targetWeight, 0, 2000, 0);
     if (typeof patch.note === 'string') exercise.note = cleanNote(patch.note, 400);
   });
 }
@@ -276,7 +289,9 @@ export function startWorkout({ key = todayKey() } = {}) {
       const prev = previousPerformance(draft, exercise.name, dateKeyValue);
       previous.set(exercise.name, prev);
       const reference = prev?.best;
-      const weight = reference?.weight || 0;
+      // a target weight in the plan wins over last session's top set
+      const target = Number(exercise.targetWeight) || 0;
+      const weight = target > 0 ? target : reference?.weight || 0;
       const reps = reference?.reps || Number(String(exercise.reps).match(/\d+/)?.[0] || 0);
       return {
         id: uid('ex'),
@@ -284,6 +299,7 @@ export function startWorkout({ key = todayKey() } = {}) {
         muscle: exercise.muscle,
         note: exercise.note || '',
         rest: exercise.rest || draft.settings.restTimer || 90,
+        superset: Number(exercise.superset) || 0,
         sets: freshSets(exercise.sets, weight, reps),
       };
     });
@@ -376,20 +392,21 @@ export function removeSet(index, setIndex) {
   });
 }
 
-export function addSessionExercise({ name, muscle = 'Full body', sets = 3, reps = '10', rest } = {}) {
+export function addSessionExercise({ name, muscle = 'Full body', sets, reps, rest } = {}) {
   const clean = cleanName(name, 80);
   if (!clean) return false;
   return update((state) => {
     if (!state.session) return false;
     const prev = previousPerformance(state, clean, todayKey());
-    const count = clampInt(sets, 1, 20, 3);
-    const repTarget = Math.round(Number(String(reps).match(/\d+/)?.[0] || 10));
+    const count = clampInt(sets ?? state.settings.defaultSets, 1, 20, 3);
+    const repTarget = Math.round(Number(String(reps ?? state.settings.defaultReps).match(/\d+/)?.[0] || 10));
     state.session.exercises.push({
       id: uid('ex'),
       name: clean,
       muscle: cleanMuscle(muscle),
       note: '',
       rest: clampInt(rest ?? state.settings.restTimer, 0, 600, 90),
+      superset: 0,
       sets: Array.from({ length: count }, () => ({
         weight: prev?.best?.weight || 0,
         reps: prev?.best?.reps || repTarget,
@@ -440,6 +457,35 @@ export function moveSessionExercise(fromIndex, toIndex) {
     if (fromIndex < 0 || fromIndex >= list.length || toIndex < 0 || toIndex >= list.length) return false;
     const [item] = list.splice(fromIndex, 1);
     list.splice(toIndex, 0, item);
+  });
+}
+
+/** Link an exercise and the next one into a superset (same group number). */
+export function linkSuperset(index) {
+  return update((state) => {
+    const list = sessionExercises(state);
+    const first = list[index];
+    const second = list[index + 1];
+    if (!first || !second) return false;
+    const used = list.map((exercise) => Number(exercise.superset) || 0);
+    let group = 1;
+    while (used.includes(group) && group < 9) group += 1;
+    first.superset = group;
+    second.superset = group;
+  });
+}
+
+export function unlinkSuperset(index) {
+  return update((state) => {
+    const list = sessionExercises(state);
+    const exercise = list[index];
+    if (!exercise) return false;
+    const group = Number(exercise.superset) || 0;
+    if (!group) return false;
+    exercise.superset = 0;
+    // a group needs two exercises; a lone member goes back to normal training
+    const rest = list.filter((entry) => (Number(entry.superset) || 0) === group);
+    if (rest.length < 2) rest.forEach((entry) => (entry.superset = 0));
   });
 }
 
@@ -646,4 +692,52 @@ export function removeBodyweight(key) {
     if (!state.logs.bodyweight[key]) return false;
     delete state.logs.bodyweight[key];
   });
+}
+
+// ---------------------------------------------------------------- measurements
+
+export function setMeasurements(key, patch = {}) {
+  if (!isValidKey(key) || key > todayKey() || !patch || typeof patch !== 'object') return false;
+  return update((state) => {
+    const values = { ...(state.logs.measurements[key] || {}) };
+    for (const field of MEASURE_FIELDS) {
+      if (!(field in patch)) continue;
+      const raw = Number(String(patch[field]).replace(',', '.'));
+      if (!Number.isFinite(raw) || raw <= 0) {
+        delete values[field];
+        continue;
+      }
+      values[field] = clampNum(raw, 5, 300, raw);
+    }
+    if (Object.keys(values).length) state.logs.measurements[key] = values;
+    else delete state.logs.measurements[key];
+  });
+}
+
+export function removeMeasurements(key) {
+  return update((state) => {
+    if (!state.logs.measurements[key]) return false;
+    delete state.logs.measurements[key];
+  });
+}
+
+// ---------------------------------------------------------------- photos
+
+export function addPhoto({ data } = {}) {
+  if (typeof data !== 'string' || !data.startsWith('data:image/')) return false;
+  const photos = loadPhotos();
+  if (photos.length >= 40) return false;
+  const next = [{ id: uid('photo'), date: todayKey(), note: '', data }, ...photos];
+  if (!savePhotos(next)) return false;
+  window.dispatchEvent(new Event('reps:render'));
+  return true;
+}
+
+export function removePhoto(id) {
+  const photos = loadPhotos();
+  const next = photos.filter((photo) => photo.id !== id);
+  if (next.length === photos.length) return false;
+  if (!savePhotos(next)) return false;
+  window.dispatchEvent(new Event('reps:render'));
+  return true;
 }

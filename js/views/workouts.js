@@ -1,6 +1,14 @@
 // Workouts: programs (splits), the weekly plan, and the exercise library.
-import { getState, MUSCLES, EQUIPMENT } from '../store.js?v=3';
-import { activeSplit, planForDate, weekOverview } from '../selectors.js?v=3';
+import { getState, MUSCLES, EQUIPMENT } from '../store.js?v=4';
+import {
+  activeSplit,
+  fmtWeight,
+  fromDisplayWeight,
+  planForDate,
+  toDisplayWeight,
+  unitLabel,
+  weekOverview,
+} from '../selectors.js?v=4';
 import {
   addDayExercise,
   addLibraryExercise,
@@ -18,12 +26,12 @@ import {
   updateDay,
   updateDayExercise,
   updateLibraryExercise,
-} from '../actions.js?v=3';
-import { WEEKDAYS, WEEKDAYS_SHORT, todayKey } from '../date.js?v=3';
-import { confirmDialog, esc, icon, openSheet, toast } from '../ui.js?v=3';
-import { openDaySheet, openExercisePicker, openTextSheet } from './shared.js?v=3';
-import { distribution } from '../chart.js?v=3';
-import { navigate } from '../router.js?v=3';
+} from '../actions.js?v=4';
+import { WEEKDAYS, WEEKDAYS_SHORT, todayKey } from '../date.js?v=4';
+import { confirmDialog, esc, icon, openSheet, toast } from '../ui.js?v=4';
+import { openDaySheet, openExercisePicker, openTextSheet } from './shared.js?v=4';
+import { distribution } from '../chart.js?v=4';
+import { navigate } from '../router.js?v=4';
 
 const REST_OPTIONS = [0, 30, 45, 60, 90, 120, 180, 240];
 
@@ -97,7 +105,11 @@ function openDayEditor(weekday) {
                         <p class="ex-name">${esc(exercise.name)}</p>
                         <p class="ex-meta">${esc(exercise.muscle)} · ${exercise.sets} × ${esc(
                           exercise.reps
-                        )} · ${restText(exercise.rest)} rest</p>
+                        )} · ${restText(exercise.rest)} rest${
+                          exercise.targetWeight
+                            ? ` · ${esc(fmtWeight(getState(), exercise.targetWeight))} target`
+                            : ''
+                        }</p>
                       </div>
                     </div>
                     <div class="ex-tools" style="margin-top:-4px">
@@ -128,6 +140,20 @@ function openDayEditor(weekday) {
                                 data-ex-id="${exercise.id}" placeholder="8-10" />
                             </div>
                           </div>
+                          <div class="field-row" style="margin-top:8px">
+                            <div class="field">
+                              <label class="field-label">Target weight (${esc(unitLabel(getState()))})</label>
+                              <input class="input" type="number" min="0" max="2000" step="0.5"
+                                inputmode="decimal" placeholder="optional"
+                                value="${
+                                  exercise.targetWeight
+                                    ? esc(String(toDisplayWeight(getState(), exercise.targetWeight)))
+                                    : ''
+                                }"
+                                data-ex-field="targetWeight" data-ex-id="${exercise.id}" />
+                            </div>
+                          </div>
+                          <p class="tiny muted" style="margin-top:4px">A new workout starts with this weight. Leave it empty to use your last session.</p>
                           <div class="field-row" style="margin-top:8px">
                             <div class="field">
                               <label class="field-label">Muscle</label>
@@ -222,12 +248,13 @@ function openDayEditor(weekday) {
             title: `Add to ${WEEKDAYS[weekday]}`,
             subtitle: 'Pick from your library or create a new exercise.',
             onPick(picked) {
+              const settings = getState().settings;
               addDayExercise(splitId, weekday, {
                 name: picked.name,
                 muscle: picked.muscle,
-                sets: 3,
-                reps: '10',
-                rest: getState().settings.restTimer,
+                sets: settings.defaultSets,
+                reps: settings.defaultReps,
+                rest: settings.restTimer,
               });
               toast(`${picked.name} added.`);
               // the picker closes itself after this callback, so reopen after it
@@ -339,6 +366,9 @@ function openDayEditor(weekday) {
           if (field.dataset.exField === 'reps') patch.reps = field.value;
           if (field.dataset.exField === 'muscle') patch.muscle = field.value;
           if (field.dataset.exField === 'rest') patch.rest = Number(field.value);
+          if (field.dataset.exField === 'targetWeight') {
+            patch.targetWeight = fromDisplayWeight(getState(), field.value);
+          }
           updateDayExercise(splitId, weekday, field.dataset.exId, patch);
           paint();
         }

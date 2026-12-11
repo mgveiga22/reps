@@ -1,17 +1,17 @@
 // App shell: routing, rendering, appearance, date rollover, service worker.
-import { getState, subscribe } from './store.js?v=3';
-import { icon } from './icons.js?v=3';
-import { applyAppearance } from './theme.js?v=3';
-import { currentRoute, navigate, TAB_IDS } from './router.js?v=3';
-import { todayKey } from './date.js?v=3';
-import { closeSheet, toast } from './ui.js?v=3';
-import { initRestTimer } from './rest.js?v=3';
-import { startReminders } from './reminders.js?v=3';
-import { renderHome } from './views/home.js?v=3';
-import { renderWorkouts } from './views/workouts.js?v=3';
-import { renderProgress } from './views/progress.js?v=3';
-import { renderSettings } from './views/settings.js?v=3';
-import { renderSession } from './views/session.js?v=3';
+import { getState, subscribe } from './store.js?v=4';
+import { icon } from './icons.js?v=4';
+import { applyAppearance } from './theme.js?v=4';
+import { currentRoute, navigate, TAB_IDS } from './router.js?v=4';
+import { todayKey } from './date.js?v=4';
+import { closeSheet, toast } from './ui.js?v=4';
+import { initRestTimer } from './rest.js?v=4';
+import { startReminders } from './reminders.js?v=4';
+import { renderHome } from './views/home.js?v=4';
+import { renderWorkouts } from './views/workouts.js?v=4';
+import { renderProgress } from './views/progress.js?v=4';
+import { renderSettings } from './views/settings.js?v=4';
+import { renderSession } from './views/session.js?v=4';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: 'home', render: renderHome },

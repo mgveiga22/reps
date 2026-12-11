@@ -10,7 +10,7 @@ import {
   todayKey,
   weekdayOf,
   MONTHS_SHORT,
-} from './date.js?v=3';
+} from './date.js?v=4';
 
 const LB = 2.20462;
 
@@ -64,6 +64,14 @@ export function activeSplit(state) {
   return splitById(state, state.activeSplitId);
 }
 
+/** First day the plan or any workout existed. Days before it were not missed. */
+function trackingStart(state) {
+  const candidates = [activeSplit(state)?.createdAt, ...Object.keys(state.logs.workouts || {})]
+    .filter(isValidKey)
+    .sort();
+  return candidates[0] || todayKey();
+}
+
 export function planForDate(state, key) {
   const split = activeSplit(state);
   const weekday = weekdayOf(key);
@@ -96,6 +104,7 @@ export function planForDate(state, key) {
 
 export function weekOverview(state, key = todayKey()) {
   const start = startOfWeek(key);
+  const began = trackingStart(state);
   return Array.from({ length: 7 }, (_, i) => {
     const date = addDays(start, i);
     const plan = planForDate(state, date);
@@ -106,7 +115,15 @@ export function weekOverview(state, key = todayKey()) {
       plan,
       log,
       isToday: date === todayKey(),
-      status: log ? 'completed' : date > todayKey() ? (plan.rest ? 'rest' : 'scheduled') : plan.rest ? 'rest' : 'missed',
+      status: log
+        ? 'completed'
+        : date > todayKey()
+          ? plan.rest
+            ? 'rest'
+            : 'scheduled'
+          : plan.rest || date < began
+            ? 'rest'
+            : 'missed',
     };
   });
 }
@@ -278,11 +295,12 @@ export function workoutStreak(state, today = todayKey()) {
 
 export function monthStats(state, today = todayKey()) {
   const start = startOfMonth(today);
+  const began = trackingStart(state);
   let scheduled = 0;
   let completed = 0;
   for (let key = start; key <= today; key = addDays(key, 1)) {
     const plan = planForDate(state, key);
-    if (!plan.rest) scheduled += 1;
+    if (!plan.rest && key >= began) scheduled += 1;
     if (state.logs.workouts[key]) completed += 1;
   }
   return { scheduled, completed };
@@ -399,6 +417,7 @@ export function muscleBreakdown(state, from, to = todayKey()) {
 
 export function calendarMonth(state, monthKey, today = todayKey()) {
   const grid = monthGrid(monthKey);
+  const began = trackingStart(state);
   const cells = grid.cells.map((key) => {
     const inMonth = parseKey(key).getMonth() === grid.month;
     const plan = planForDate(state, key);
@@ -406,7 +425,7 @@ export function calendarMonth(state, monthKey, today = todayKey()) {
     let status = 'rest';
     if (log) status = 'completed';
     else if (key > today) status = plan.rest ? 'rest' : 'scheduled';
-    else status = plan.rest ? 'rest' : 'missed';
+    else status = plan.rest || key < began ? 'rest' : 'missed';
     return {
       key,
       inMonth,
@@ -576,6 +595,132 @@ export function habitMonth(state, habit, monthKey, today = todayKey()) {
       future: key > today,
     })),
   };
+}
+
+// ---------------------------------------------------------------- weekly report
+
+/** Best estimated 1RM for one exercise in the workouts before a date. */
+function bestBefore(state, name, beforeKey) {
+  const target = String(name || '').toLowerCase();
+  let best = 0;
+  for (const [key, log] of Object.entries(state.logs.workouts)) {
+    if (!isValidKey(key) || key >= beforeKey) continue;
+    for (const exercise of log.exercises || []) {
+      if (String(exercise.name).toLowerCase() !== target) continue;
+      for (const set of exercise.sets || []) {
+        if (!set.done || set.drop || !set.weight) continue;
+        best = Math.max(best, e1rm(set.weight, set.reps) || 0);
+      }
+    }
+  }
+  return best;
+}
+
+/** Everything the weekly summary needs, honest about missing data. */
+export function weeklyReport(state, today = todayKey()) {
+  const start = startOfWeek(today);
+
+  let completed = 0;
+  let planned = 0;
+  let volume = 0;
+  let seconds = 0;
+  let exercisesDone = 0;
+  const bestThisWeek = new Map();
+
+  const began = trackingStart(state);
+  for (let key = start; key <= today; key = addDays(key, 1)) {
+    if (!planForDate(state, key).rest && key >= began) planned += 1;
+    const log = state.logs.workouts[key];
+    if (!log) continue;
+    completed += 1;
+    const stats = exerciseStats(log.exercises);
+    volume += stats.volume;
+    seconds += Number(log.durationSec) || 0;
+    for (const exercise of log.exercises || []) {
+      const done = (exercise.sets || []).filter((set) => set.done && !set.drop);
+      if (!done.length) continue;
+      exercisesDone += 1;
+      const best = done.reduce(
+        (max, set) => Math.max(max, e1rm(set.weight, set.reps) || (Number(set.weight) || 0)),
+        0
+      );
+      if (!best) continue;
+      bestThisWeek.set(exercise.name, Math.max(bestThisWeek.get(exercise.name) || 0, best));
+    }
+  }
+
+  const improvements = [];
+  let prs = 0;
+  for (const [name, best] of bestThisWeek) {
+    const before = bestBefore(state, name, start);
+    if (!before || best <= before) continue;
+    prs += 1;
+    improvements.push({
+      name,
+      before: toDisplayWeight(state, before),
+      after: toDisplayWeight(state, best),
+      delta: Math.round((toDisplayWeight(state, best) - toDisplayWeight(state, before)) * 10) / 10,
+      pct: (best / before - 1) * 100,
+    });
+  }
+  improvements.sort((a, b) => b.pct - a.pct);
+
+  let habitSlots = 0;
+  let habitDoneCount = 0;
+  for (let key = start; key <= today; key = addDays(key, 1)) {
+    const habits = habitsForDate(state, key);
+    habitSlots += habits.length;
+    habitDoneCount += habits.filter((habit) => habitDone(state, key, habit)).length;
+  }
+
+  const goal = Math.max(1, Number(state.settings?.weeklyGoal) || 3);
+
+  return {
+    start,
+    completed,
+    planned,
+    goal,
+    goalPct: Math.min(100, Math.round((completed / goal) * 100)),
+    volume,
+    minutes: Math.round(seconds / 60),
+    exercises: exercisesDone,
+    habitPct: habitSlots ? Math.round((habitDoneCount / habitSlots) * 100) : 0,
+    prs,
+    improvements: improvements.slice(0, 3),
+  };
+}
+
+// ---------------------------------------------------------------- measurements
+
+function measurementEntries(state) {
+  return Object.entries(state.logs.measurements || {})
+    .filter(([key]) => isValidKey(key))
+    .map(([key, values]) => ({
+      key,
+      values: { ...values },
+      filled: Object.values(values).filter((value) => Number(value) > 0).length,
+    }))
+    .filter((entry) => entry.filled > 0)
+    .sort((a, b) => (a.key < b.key ? 1 : -1));
+}
+
+/** Latest measurement per field, with the value before it for the delta. */
+export function measurementSummary(state) {
+  const entries = measurementEntries(state);
+  const latest = entries[0] || null;
+  const fields = [];
+  if (latest) {
+    for (const [field, value] of Object.entries(latest.values)) {
+      const previous = entries.slice(1).find((entry) => Number(entry.values[field]) > 0);
+      fields.push({
+        field,
+        value: Number(value),
+        previous: previous ? Number(previous.values[field]) : null,
+        delta: previous ? Math.round((value - Number(previous.values[field])) * 10) / 10 : null,
+      });
+    }
+  }
+  return { latest, entries, fields };
 }
 
 // ---------------------------------------------------------------- day summary

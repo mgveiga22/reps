@@ -1,5 +1,5 @@
 // Home — today at a glance: the workout, the habits, the week.
-import { backupDue, getState, snoozeBackup } from '../store.js?v=3';
+import { backupDue, getState, snoozeBackup } from '../store.js?v=4';
 import {
   exerciseStats,
   habitDayProgress,
@@ -16,21 +16,23 @@ import {
   unitLabel,
   weekOverview,
   workoutStreak,
-} from '../selectors.js?v=3';
-import { discardWorkout, startEmptyWorkout, startWorkout } from '../actions.js?v=3';
+} from '../selectors.js?v=4';
+import { discardWorkout, startEmptyWorkout, startWorkout } from '../actions.js?v=4';
 import {
+  addDays,
   formatDate,
   formatDuration,
   formatLong,
   greeting,
   minutesOf,
   nowMinutes,
+  relativeDay,
   startOfWeek,
   todayKey,
   WEEKDAYS_MIN,
-} from '../date.js?v=3';
-import { confirmDialog, esc, fmtNumber, icon, toast } from '../ui.js?v=3';
-import { navigate } from '../router.js?v=3';
+} from '../date.js?v=4';
+import { confirmDialog, esc, fmtNumber, icon, ring, toast } from '../ui.js?v=4';
+import { navigate } from '../router.js?v=4';
 import {
   avatarHTML,
   habitRowHTML,
@@ -38,7 +40,7 @@ import {
   openDaySheet,
   openHabitEditor,
   openHabitSheet,
-} from './shared.js?v=3';
+} from './shared.js?v=4';
 
 function estimateMinutes(plan) {
   const sets = plan.exercises.reduce((sum, exercise) => sum + (Number(exercise.sets) || 0), 0);
@@ -178,6 +180,15 @@ export function renderHome(view, state) {
     0
   );
 
+  const weekDone = week.filter((day) => day.status === 'completed').length;
+  const weeklyGoal = Math.max(1, Number(state.settings.weeklyGoal) || 3);
+  const goalLeft = Math.max(0, weeklyGoal - weekDone);
+  const trainingLeft = week.filter((day) => day.key > today && !day.plan.rest).length;
+  const recent = logEntriesBetween(state, addDays(today, -60), today)
+    .slice(-3)
+    .reverse();
+  const hello = state.settings.greeting || greeting();
+
   const dueHabit = habits.find(
     (habit) => habit.time && habitValue(state, today, habit.id) < habit.target && nowMinutes() >= (minutesOf(habit.time) ?? 9999)
   );
@@ -196,7 +207,7 @@ export function renderHome(view, state) {
           ${icon('chevronRight', { size: 13 })}
         </button>
       </div>
-      <h1 class="title" style="margin-top:12px">${greeting()},<br />${esc(state.settings.name)}</h1>
+      <h1 class="title" style="margin-top:12px">${esc(hello)},<br />${esc(state.settings.name)}</h1>
       <p class="subtitle">${esc(state.settings.customGoal || state.settings.goal)}${
         streak > 0 ? ` · ${streak} workout streak` : ''
       }</p>
@@ -218,13 +229,40 @@ export function renderHome(view, state) {
       ${heroCard(state, plan, log, session)}
 
       <section class="card">
+        <div class="row" style="gap:14px">
+          ${ring(Math.min(100, Math.round((weekDone / weeklyGoal) * 100)), {
+            size: 58,
+            stroke: 6,
+            label: `${weekDone}/${weeklyGoal}`,
+          })}
+          <div class="grow">
+            <div class="between">
+              <h2 class="card-title">Weekly goal</h2>
+              <span class="pill ${goalLeft === 0 ? 'green' : 'accent'}">${
+                goalLeft === 0 ? `${icon('check', { size: 12 })}Reached` : `${goalLeft} to go`
+              }</span>
+            </div>
+            <p class="item-meta" style="margin-top:2px">${weekDone} of ${weeklyGoal} workouts done this week${
+              trainingLeft ? ` · ${trainingLeft} training day${trainingLeft === 1 ? '' : 's'} left` : ''
+            }</p>
+            <div class="progress thin" style="margin-top:8px"><span style="width:${Math.min(
+              100,
+              Math.round((weekDone / weeklyGoal) * 100)
+            )}%"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
         <div class="stats-grid three">
           <div class="stat">
             <div class="stat-value">${streak}${streak > 0 ? icon('flame', { size: 15, cls: 'muted' }) : ''}</div>
             <div class="stat-label">Workout streak</div>
           </div>
           <div class="stat">
-            <div class="stat-value">${month.completed}<span class="muted" style="font-size:14px">/${month.scheduled}</span></div>
+            <div class="stat-value">${month.completed}${
+              month.scheduled ? `<span class="muted" style="font-size:14px">/${month.scheduled}</span>` : ''
+            }</div>
             <div class="stat-label">This month</div>
           </div>
           <div class="stat">
@@ -297,6 +335,34 @@ export function renderHome(view, state) {
             })
             .join('')}
         </div>
+      </section>
+
+      <section class="card">
+        <div class="between">
+          <h2 class="card-title">Recent activity</h2>
+          <button class="btn small ghost" data-go-progress>Open progress${icon('chevronRight', { size: 13 })}</button>
+        </div>
+        ${
+          recent.length
+            ? `<div class="list">${recent
+                .map(([key, entry]) => {
+                  const stats = exerciseStats(entry.exercises);
+                  return `<button class="list-item tappable" data-open-day="${key}" style="padding:9px 0">
+                    <span class="setting-icon" style="width:30px;height:30px">${icon('dumbbell', { size: 15 })}</span>
+                    <span class="item-main">
+                      <span class="item-name" style="display:block;font-size:14.5px">${esc(
+                        entry.name || 'Workout'
+                      )}</span>
+                      <span class="item-meta" style="display:block">${esc(relativeDay(key))} · ${stats.setsDone} sets${
+                        entry.durationSec ? ` · ${esc(formatDuration(entry.durationSec))}` : ''
+                      }</span>
+                    </span>
+                    <span class="chev">${icon('chevronRight', { size: 16 })}</span>
+                  </button>`;
+                })
+                .join('')}</div>`
+            : `<p class="hint" style="padding:6px 0 2px">No workouts yet. Your first session will show here.</p>`
+        }
       </section>
     </div>`;
 
@@ -378,6 +444,7 @@ export function renderHome(view, state) {
     }
 
     if (target.closest('[data-go-workouts]')) navigate('workouts');
+    else if (target.closest('[data-go-progress]')) navigate('progress');
     else if (target.closest('[data-go-settings]')) navigate('settings');
     else if (target.closest('[data-manage-habits]')) navigate('settings');
   };
