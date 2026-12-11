@@ -1,5 +1,5 @@
 // Offline support. Bump CACHE when the app files change.
-const CACHE = 'reps-cache-v5';
+const CACHE = 'reps-cache-v6';
 const ASSETS = [
   './',
   './index.html',

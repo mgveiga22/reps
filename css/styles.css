@@ -1385,7 +1385,7 @@ body.session-mode .restbar {
 
 .set-head {
   display: grid;
-  grid-template-columns: 26px 1fr 1fr 34px;
+  grid-template-columns: 26px 1fr 1fr 30px 34px;
   gap: 8px;
   margin: 12px 0 4px;
   font-size: 10.5px;
@@ -1402,7 +1402,7 @@ body.session-mode .restbar {
 
 .set-row {
   display: grid;
-  grid-template-columns: 26px 1fr 1fr 34px;
+  grid-template-columns: 26px 1fr 1fr 30px 34px;
   gap: 8px;
   align-items: center;
   padding: 3px 0;
@@ -1470,6 +1470,69 @@ body.session-mode .restbar {
 
 .set-check:active {
   transform: scale(0.92);
+}
+
+.set-drop-label {
+  text-align: center;
+  font-size: 9px;
+  letter-spacing: 0;
+}
+
+.set-drop {
+  width: 30px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--hairline);
+}
+
+.set-drop[aria-checked='true'] {
+  background: var(--amber-soft);
+  border-color: transparent;
+  color: var(--amber);
+}
+
+.set-drop:active {
+  transform: scale(0.92);
+}
+
+.set-row.is-drop .set-index {
+  color: var(--amber);
+}
+
+.habit-history-row {
+  width: 100%;
+  text-align: left;
+}
+
+.habit-dots {
+  display: flex;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.habit-dot {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.habit-dot.done {
+  background: var(--green);
+}
+
+.habit-dot.off {
+  opacity: 0.45;
+}
+
+.habit-dot.today {
+  box-shadow: 0 0 0 2px var(--accent-line);
 }
 
 .pr-badge {

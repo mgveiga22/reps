@@ -206,6 +206,8 @@ export function previousPerformance(state, name, beforeKey = todayKey()) {
     if (!sets.length) continue;
     let best = null;
     for (const set of sets) {
+      // a drop set is a back-off set, so it never counts as a top set
+      if (set.drop) continue;
       const score = e1rm(set.weight, set.reps) || (set.weight || 0);
       if (!best || score > best.score) best = { ...set, score };
     }
@@ -226,7 +228,7 @@ export function personalRecords(state) {
     if (!isValidKey(key)) continue;
     for (const exercise of log.exercises || []) {
       for (const set of exercise.sets || []) {
-        if (!set.done) continue;
+        if (!set.done || set.drop) continue;
         const score = e1rm(set.weight, set.reps);
         if (!score) continue;
         const name = exercise.name;
@@ -548,6 +550,17 @@ export function habitStreak(state, habit, today = todayKey()) {
     cursor = addDays(cursor, -1);
   }
   return streak;
+}
+
+/** Last N days for one habit: due, done and today. */
+export function habitRecent(state, habit, days = 14, today = todayKey()) {
+  const cells = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const key = addDays(today, -i);
+    const due = habit.days.includes(weekdayOf(key)) && key >= (habit.createdAt || key);
+    cells.push({ key, due, done: due && habitDone(state, key, habit), isToday: key === today });
+  }
+  return cells;
 }
 
 export function habitMonth(state, habit, monthKey, today = todayKey()) {

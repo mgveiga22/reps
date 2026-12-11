@@ -1,5 +1,5 @@
 // Home — today at a glance: the workout, the habits, the week.
-import { getState } from '../store.js?v=2';
+import { backupDue, getState, snoozeBackup } from '../store.js?v=2';
 import {
   exerciseStats,
   habitDayProgress,
@@ -208,6 +208,13 @@ export function renderHome(view, state) {
           ? `<div class="banner">${icon('sparkles', { size: 16 })}<span class="grow">Make Reps yours. Add your name, goal and colours.</span><button class="btn small ghost" data-go-settings>Set up</button></div>`
           : ''
       }
+      ${
+        backupDue()
+          ? `<div class="banner amber">${icon('database', { size: 15 })}<span class="grow">Your history lives only on this device. Save a backup file.</span><button class="btn small ghost" data-backup>Back up</button><button class="btn-icon plain" data-backup-later aria-label="Remind me next week">${icon('x', {
+              size: 15,
+            })}</button></div>`
+          : ''
+      }
       ${heroCard(state, plan, log, session)}
 
       <section class="card">
@@ -313,6 +320,17 @@ export function renderHome(view, state) {
     const openHabit = target.closest('[data-open-habit]');
     if (openHabit) {
       openHabitSheet(openHabit.dataset.openHabit);
+      return;
+    }
+
+    if (target.closest('[data-backup]')) {
+      navigate('settings');
+      return;
+    }
+
+    if (target.closest('[data-backup-later]')) {
+      snoozeBackup(7);
+      renderHome(view, getState());
       return;
     }
 

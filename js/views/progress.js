@@ -7,6 +7,9 @@ import {
   exerciseNames,
   exerciseStats,
   fmtWeight,
+  habitRecent,
+  habitStats,
+  habitStreak,
   logEntriesBetween,
   monthStats,
   muscleBreakdown,
@@ -24,7 +27,7 @@ import { deleteWorkout, removeBodyweight, saveWorkoutNotes, setBodyweight } from
 import { addMonths, formatDate, formatDuration, parseKey, startOfMonth, todayKey, WEEKDAYS_SHORT } from '../date.js?v=2';
 import { confirmDialog, esc, fmtNumber, icon, openSheet, requestRender, toast } from '../ui.js?v=2';
 import { barChart, bindCharts, distribution, lineChart } from '../chart.js?v=2';
-import { openDaySheet, openTextSheet } from './shared.js?v=2';
+import { openDaySheet, openHabitSheet, openTextSheet } from './shared.js?v=2';
 
 let range = 'month';
 let selectedExercise = null;
@@ -210,6 +213,8 @@ export function renderProgress(view, state) {
   }));
   const calendar = calendarMonth(state, monthKey, today);
   const canGoNext = monthKey < startOfMonth(today);
+  const habits = (state.habits || []).filter((habit) => habit.enabled !== false);
+  const habitOverview = habitStats(state, today);
   const visiblePrs = showAllPrs ? prs : prs.slice(0, 8);
   const visibleHistory = showAllHistory ? history : history.slice(0, 8);
 
@@ -414,6 +419,48 @@ export function renderProgress(view, state) {
       </section>
 
       <section class="card">
+        <div class="between" style="margin-bottom:10px">
+          <div>
+            <h2 class="card-title">Habits</h2>
+            <p class="item-meta">${
+              habits.length
+                ? `${habitOverview.currentStreak} day streak · ${habitOverview.weekPct}% this week`
+                : 'No habits yet'
+            }</p>
+          </div>
+          ${habits.length ? `<span class="pill">${habits.length}</span>` : ''}
+        </div>
+        ${
+          habits.length
+            ? `<div class="list">${habits
+                .map((habit) => {
+                  const streak = habitStreak(state, habit, today);
+                  const cells = habitRecent(state, habit, 14, today);
+                  return `<button class="list-item tappable habit-history-row" data-habit-history="${habit.id}">
+                    <span class="item-main">
+                      <span class="item-name" style="display:block">${esc(habit.name)}</span>
+                      <span class="item-meta" style="display:block">${
+                        streak > 0 ? `${streak} day streak` : 'No streak yet'
+                      }</span>
+                      <span class="habit-dots" aria-hidden="true">${cells
+                        .map(
+                          (cell) =>
+                            `<i class="habit-dot ${cell.done ? 'done' : ''} ${cell.due ? '' : 'off'} ${
+                              cell.isToday ? 'today' : ''
+                            }"></i>`
+                        )
+                        .join('')}</span>
+                    </span>
+                    <span class="chev">${icon('chevronRight', { size: 17 })}</span>
+                  </button>`;
+                })
+                .join('')}</div>
+              <p class="tiny muted" style="margin-top:8px">Last 14 days. Tap a habit to open its calendar.</p>`
+            : `<p class="hint" style="padding:8px 0">Add a habit on Home to start its history.</p>`
+        }
+      </section>
+
+      <section class="card">
         <div class="cal-head">
           <button class="btn-icon" data-cal-nav="-1" aria-label="Previous month">${icon('chevronLeft', { size: 18 })}</button>
           <strong style="font-size:14.5px">${esc(calendar.title)}</strong>
@@ -527,6 +574,12 @@ export function renderProgress(view, state) {
     const day = target.closest('[data-open-day]');
     if (day) {
       openDaySheet(day.dataset.openDay);
+      return;
+    }
+
+    const habitRow = target.closest('[data-habit-history]');
+    if (habitRow) {
+      openHabitSheet(habitRow.dataset.habitHistory);
       return;
     }
 

@@ -203,7 +203,7 @@ function normalizeSet(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const weight = clampNum(raw.weight, 0, 2000, 0);
   const reps = Math.round(clampNum(raw.reps, 0, 500, 0));
-  return { weight, reps, done: Boolean(raw.done) };
+  return { weight, reps, done: Boolean(raw.done), drop: Boolean(raw.drop) };
 }
 
 function normalizeLogExercise(raw, index = 0) {
@@ -684,6 +684,14 @@ export function update(mutator) {
   return true;
 }
 
+/** Run a mutation and save it, but skip the re-render (used while typing). */
+export function updateSilently(mutator) {
+  const result = mutator(state);
+  if (result === false) return false;
+  persist();
+  return true;
+}
+
 export function replaceState(nextState) {
   state = nextState;
   persist();
@@ -704,5 +712,58 @@ export function buildBackup() {
     session: state.session,
     archive: state.archive,
   };
+}
+
+// ---------------------------------------------------------------- backup nudge
+
+const BACKUP_KEY = 'reps.backup.v1';
+
+/** When the last backup file was saved on this device. Not part of the app data. */
+export function lastBackup() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BACKUP_KEY) || 'null');
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      at: isValidKey(raw.at) ? raw.at : null,
+      snoozedUntil: isValidKey(raw.snoozedUntil) ? raw.snoozedUntil : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function markBackup() {
+  try {
+    const previous = lastBackup();
+    localStorage.setItem(
+      BACKUP_KEY,
+      JSON.stringify({ at: todayKey(), snoozedUntil: previous?.snoozedUntil || null })
+    );
+  } catch {
+    /* storage may be full; the download still worked */
+  }
+}
+
+export function snoozeBackup(days = 7) {
+  try {
+    const previous = lastBackup();
+    const until = new Date(Date.parse(`${todayKey()}T12:00:00Z`) + days * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    localStorage.setItem(BACKUP_KEY, JSON.stringify({ at: previous?.at || null, snoozedUntil: until }));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** True when history exists and no recent backup was saved. */
+export function backupDue(today = todayKey()) {
+  const workouts = Object.keys(state.logs.workouts || {}).length;
+  if (!workouts) return false;
+  const info = lastBackup();
+  if (info?.snoozedUntil && info.snoozedUntil >= today) return false;
+  if (!info?.at) return workouts >= 3;
+  const days = (Date.parse(today) - Date.parse(info.at)) / 86400000;
+  return days >= 14;
 }
 

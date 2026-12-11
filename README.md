@@ -10,17 +10,18 @@ Static files only — it runs from GitHub Pages, opens offline, and keeps all da
 - **Workouts** — several weekly programs (splits), any training/rest day, exercises with
   sets, reps and rest, drag-free reordering, duplicate a day or a whole program, and a
   searchable exercise library with alternatives.
-- **Live workout** — weight and reps for every set, one tap to complete a set, automatic
-  rest timer (30–180 s or custom), previous performance next to each exercise, personal
-  record badges, exercise notes, skip / replace / add exercises, drag to reorder, workout
-  duration, completion percentage and automatic saving after every tap.
+- **Live workout** — weight and reps for every set, one tap to complete a set, a drop-set
+  toggle on each set, automatic rest timer (30–180 s or custom), previous performance next
+  to each exercise, personal record badges, exercise notes, skip / replace / add exercises,
+  drag to reorder, workout duration, completion percentage and automatic saving after every
+  tap. The screen stays awake while a workout is open.
 - **Progress** — total workouts, volume, sets, minutes, streak, strength curve per exercise,
-  weekly volume, bodyweight, personal records, muscle groups, a workout calendar
-  (completed / scheduled / missed / rest) and full history. Every chart has a time range:
-  week, month, 3 months, year or all time.
+  weekly volume, bodyweight, personal records, muscle groups, habit history (last 14 days
+  and a calendar per habit), a workout calendar (completed / scheduled / missed / rest) and
+  full history. Every chart has a time range: week, month, 3 months, year or all time.
 - **Habits** — creatine, water, protein, sleep, steps and stretching by default. Counted or
   simple check habits, custom targets and units, chosen days, reminder times, streaks,
-  monthly calendar, and an on/off switch for each habit.
+  monthly calendar and history in Progress, and an on/off switch for each habit.
 - **Settings** — name, photo, goal, kg/lb, light/dark/system theme, accent and button
   colours (palettes or a custom picker), default rest timer, workout reminder, habit
   management, JSON backup and restore, CSV export, and a confirmed reset.
@@ -29,7 +30,9 @@ Static files only — it runs from GitHub Pages, opens offline, and keeps all da
 
 Everything is stored in `localStorage` under `reps.state.v2` on this device and browser.
 Export a JSON backup from **Settings → Data** before clearing browser data. Import checks
-the file before it replaces anything.
+the file before it replaces anything. The app asks the browser for persistent storage and
+shows a reminder on Home when no backup was saved in 14 days. Settings shows the last
+backup date.
 
 Old Reps data (`reps.state.v1`, the two-profile version) is migrated automatically on the
 first load: the active profile becomes your data, its workout history is converted to
@@ -53,7 +56,7 @@ When you change any JavaScript file, bump the version in two places so browsers 
 service worker never mix old and new modules:
 
 1. `?v=2` in the imports and in `index.html` (`js/app.js?v=2`).
-2. `CACHE` in `sw.js` (`reps-cache-v5`).
+2. `CACHE` in `sw.js` (`reps-cache-v6`).
 
 ## Limits
 

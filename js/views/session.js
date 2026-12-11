@@ -13,16 +13,17 @@ import {
   addSet,
   discardWorkout,
   finishWorkout,
-  logSet,
   moveSessionExercise,
   removeSessionExercise,
   removeSet,
   renameSession,
   replaceSessionExercise,
+  saveSetValues,
   setSessionExerciseNote,
   setSessionExerciseRest,
   setSessionNotes,
   skipSessionExercise,
+  toggleDropSet,
   toggleSet,
 } from '../actions.js?v=2';
 import { startRest, stopRest } from '../rest.js?v=2';
@@ -35,6 +36,30 @@ import { openExercisePicker, openRestPicker, openTextSheet } from './shared.js?v
 const pending = new Map();
 let ticker = null;
 let drag = null;
+let wakeLock = null;
+
+// The phone stays awake while a workout is open, so it does not lock between sets.
+async function keepAwake() {
+  if (!('wakeLock' in navigator) || document.hidden || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => {
+      wakeLock = null;
+    });
+  } catch {
+    /* a browser may refuse; the workout still works */
+  }
+}
+
+function releaseAwake() {
+  if (!wakeLock) return;
+  wakeLock.release().catch(() => {});
+  wakeLock = null;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && getState().session) keepAwake();
+});
 
 function computeStats(session) {
   let setsDone = 0;
@@ -73,7 +98,7 @@ function prevText(state, exercise, date) {
 function hasNewPR(state, exercise, date) {
   const previousBest = previousPerformance(state, exercise.name, date)?.best?.score || 0;
   return (exercise.sets || []).some(
-    (set) => set.done && set.weight > 0 && e1rm(set.weight, set.reps) > previousBest
+    (set) => set.done && !set.drop && set.weight > 0 && e1rm(set.weight, set.reps) > previousBest
   );
 }
 
@@ -86,7 +111,7 @@ function setRowHTML(state, exerciseIndex, exercise, set, setIndex) {
       ? String(toDisplayWeight(state, set.weight))
       : '';
   const repsValue = pending.has(repsKey) ? pending.get(repsKey) : set.reps ? String(set.reps) : '';
-  return `<div class="set-row ${set.done ? 'is-done' : ''}">
+  return `<div class="set-row ${set.done ? 'is-done' : ''} ${set.drop ? 'is-drop' : ''}">
     <span class="set-index">${setIndex + 1}</span>
     <input class="set-input" data-set-field="${weightKey}" data-focus="w${weightKey}"
       value="${esc(weightValue)}" inputmode="decimal" autocomplete="off"
@@ -94,6 +119,11 @@ function setRowHTML(state, exerciseIndex, exercise, set, setIndex) {
     <input class="set-input" data-set-field="${repsKey}" data-focus="r${repsKey}"
       value="${esc(repsValue)}" inputmode="numeric" autocomplete="off"
       aria-label="Set ${setIndex + 1} reps" placeholder="reps" />
+    <button class="set-drop" role="checkbox" aria-checked="${Boolean(set.drop)}"
+      data-set-drop="${exerciseIndex}:${setIndex}"
+      aria-label="Set ${setIndex + 1} is a drop set" title="Drop set">${icon('arrowDown', {
+        size: 14,
+      })}</button>
     <button class="set-check" role="checkbox" aria-checked="${set.done}"
       data-set-toggle="${exerciseIndex}:${setIndex}"
       aria-label="Complete set ${setIndex + 1}">${icon('check', { size: 17 })}</button>
@@ -136,7 +166,7 @@ function exerciseCard(state, exercise, index) {
             <p class="small muted grow">Skipped for this workout.</p>
             <button class="btn small ghost" data-unskip="${index}">Resume</button>
           </div>`
-        : `<div class="set-head"><span>Set</span><span>Weight (${esc(unitLabel(state))})</span><span>Reps</span><span></span></div>
+        : `<div class="set-head"><span>Set</span><span>Weight (${esc(unitLabel(state))})</span><span>Reps</span><span class="set-drop-label">Drop</span><span></span></div>
            ${(exercise.sets || []).map((set, setIndex) => setRowHTML(state, index, exercise, set, setIndex)).join('')}
            <div class="ex-actions">
              <button class="btn small ghost" data-add-set="${index}">${icon('plus', { size: 13 })}Add set</button>
@@ -157,6 +187,7 @@ function paint(view) {
   const session = state.session;
   if (!session) {
     view.__paint = null;
+    releaseAwake();
     if (ticker) {
       clearInterval(ticker);
       ticker = null;
@@ -234,11 +265,37 @@ function paint(view) {
     if (el) {
       el.focus({ preventScroll: true });
       try {
-        if (caret) el.setSelectionRange(caret[0], caret[1]);
+        // an untouched prefilled value is selected, so typing replaces it
+        if (caret && pending.has(focusKey.replace(/^[wr]/, ''))) el.setSelectionRange(caret[0], caret[1]);
+        else el.select();
       } catch {
         /* not all inputs support selection */
       }
     }
+  }
+}
+
+// A tap on the check or drop button can come before the field fires change,
+// so typed values are committed first and never lost.
+function commitPendingValues(exerciseIndex, setIndex) {
+  const state = getState();
+  for (const field of ['weight', 'reps']) {
+    const key = `${exerciseIndex}:${setIndex}:${field}`;
+    if (!pending.has(key)) continue;
+    const raw = String(pending.get(key)).trim().replace(',', '.');
+    pending.delete(key);
+    if (field === 'weight') {
+      saveSetValues(exerciseIndex, setIndex, { weight: fromDisplayWeight(state, raw) });
+    } else {
+      saveSetValues(exerciseIndex, setIndex, { reps: Number(raw) || 0 });
+    }
+  }
+}
+
+function commitAllPending() {
+  for (const key of [...pending.keys()]) {
+    const [exerciseIndex, setIndex] = key.split(':').map(Number);
+    commitPendingValues(exerciseIndex, setIndex);
   }
 }
 
@@ -248,13 +305,14 @@ function commitField(input, state) {
   pending.delete(key);
   const raw = input.value.trim().replace(',', '.');
   if (field === 'weight') {
-    logSet(Number(exerciseIndex), Number(setIndex), { weight: fromDisplayWeight(state, raw) });
+    saveSetValues(Number(exerciseIndex), Number(setIndex), { weight: fromDisplayWeight(state, raw) });
   } else {
-    logSet(Number(exerciseIndex), Number(setIndex), { reps: Number(raw) || 0 });
+    saveSetValues(Number(exerciseIndex), Number(setIndex), { reps: Number(raw) || 0 });
   }
 }
 
 function finishWorkoutFlow() {
+  commitAllPending();
   const session = getState().session;
   if (!session) return;
   const stats = computeStats(session);
@@ -545,6 +603,27 @@ function bind(view) {
   view.onclick = async (event) => {
     const target = event.target;
 
+    const field = target.closest('[data-set-field]');
+    if (field) {
+      // after the tap places the caret, select the number so typing replaces it
+      setTimeout(() => {
+        try {
+          field.select();
+        } catch {
+          /* ignore */
+        }
+      }, 0);
+    }
+
+    const dropButton = target.closest('[data-set-drop]');
+    if (dropButton) {
+      const [exerciseIndex, setIndex] = dropButton.dataset.setDrop.split(':').map(Number);
+      commitPendingValues(exerciseIndex, setIndex);
+      toggleDropSet(exerciseIndex, setIndex);
+      haptic(8);
+      return;
+    }
+
     const toggle = target.closest('[data-set-toggle]');
     if (toggle) {
       const [exerciseIndex, setIndex] = toggle.dataset.setToggle.split(':').map(Number);
@@ -553,13 +632,12 @@ function bind(view) {
       const set = exercise?.sets?.[setIndex];
       if (!exercise || !set) return;
       const willBeDone = !set.done;
-      pending.delete(`${exerciseIndex}:${setIndex}:weight`);
-      pending.delete(`${exerciseIndex}:${setIndex}:reps`);
+      commitPendingValues(exerciseIndex, setIndex);
       toggleSet(exerciseIndex, setIndex);
       haptic(10);
       if (willBeDone) {
         const best = previousPerformance(state, exercise.name, state.session.date)?.best?.score || 0;
-        const score = set.weight > 0 ? e1rm(set.weight, set.reps) : 0;
+        const score = set.weight > 0 && !set.drop ? e1rm(set.weight, set.reps) : 0;
         if (score > best && best >= 0 && score > 0) {
           toast(`New PR · ${exercise.name}`);
           haptic(24);
@@ -698,6 +776,7 @@ export function renderSession(view, state) {
   }
   bind(view);
   paint(view);
+  keepAwake();
 
   if (ticker) clearInterval(ticker);
   ticker = window.setInterval(() => {

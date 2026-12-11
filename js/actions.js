@@ -1,5 +1,14 @@
 // Every mutation lives here. Views call these; each one persists and re-renders.
-import { getState, update, replaceState, createDefaultState, uid, starterSplit, MUSCLES } from './store.js?v=2';
+import {
+  getState,
+  update,
+  updateSilently,
+  replaceState,
+  createDefaultState,
+  uid,
+  starterSplit,
+  MUSCLES,
+} from './store.js?v=2';
 import { isValidKey, todayKey } from './date.js?v=2';
 import { planForDate, previousPerformance, activeSplit } from './selectors.js?v=2';
 
@@ -321,14 +330,22 @@ export function setSessionNotes(notes) {
   });
 }
 
-export function logSet(index, setIndex, patch = {}) {
+/** Mark a set as a drop set: same movement, less weight, no rest. */
+export function toggleDropSet(index, setIndex) {
   return update((state) => {
-    const exercise = sessionExercises(state)[index];
-    const set = exercise?.sets?.[setIndex];
+    const set = sessionExercises(state)[index]?.sets?.[setIndex];
+    if (!set) return false;
+    set.drop = !set.drop;
+  });
+}
+
+/** Weight and reps only. No re-render, so the keyboard and caret stay put. */
+export function saveSetValues(index, setIndex, patch = {}) {
+  return updateSilently((state) => {
+    const set = sessionExercises(state)[index]?.sets?.[setIndex];
     if (!set) return false;
     if ('weight' in patch) set.weight = clampNum(patch.weight, 0, 2000, 0);
     if ('reps' in patch) set.reps = Math.round(clampNum(patch.reps, 0, 500, 0));
-    if ('done' in patch) set.done = Boolean(patch.done);
   });
 }
 
@@ -347,7 +364,7 @@ export function addSet(index) {
     const exercise = sessionExercises(state)[index];
     if (!exercise) return false;
     const last = exercise.sets[exercise.sets.length - 1];
-    exercise.sets.push({ weight: last?.weight || 0, reps: last?.reps || 0, done: false });
+    exercise.sets.push({ weight: last?.weight || 0, reps: last?.reps || 0, done: false, drop: false });
   });
 }
 
@@ -481,7 +498,12 @@ export function finishWorkout() {
           rest: exercise.rest || 90,
           sets: exercise.sets
             .filter((set) => set.done)
-            .map((set) => ({ weight: set.weight || 0, reps: set.reps || 0, done: true })),
+            .map((set) => ({
+              weight: set.weight || 0,
+              reps: set.reps || 0,
+              done: true,
+              drop: Boolean(set.drop),
+            })),
         })),
     };
     draft.session = null;

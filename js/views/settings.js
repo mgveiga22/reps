@@ -1,5 +1,5 @@
 // Settings: personalisation, appearance, workouts, habits, notifications, data.
-import { GOALS, buildBackup, parseBackup, replaceState } from '../store.js?v=2';
+import { GOALS, buildBackup, lastBackup, markBackup, parseBackup, replaceState } from '../store.js?v=2';
 import { resetAllData, resetHistory, setSettings, updateHabit } from '../actions.js?v=2';
 import { workoutHistory } from '../selectors.js?v=2';
 import { notificationState, requestNotificationPermission } from '../reminders.js?v=2';
@@ -85,7 +85,7 @@ function csvCell(value) {
 }
 
 function exportCsv(state) {
-  const rows = [['date', 'workout', 'exercise', 'muscle', 'set', 'weight_kg', 'reps', 'volume']];
+  const rows = [['date', 'workout', 'exercise', 'muscle', 'set', 'weight_kg', 'reps', 'volume', 'drop_set']];
   const keys = Object.keys(state.logs.workouts).filter(Boolean).sort();
   for (const key of keys) {
     const log = state.logs.workouts[key];
@@ -101,6 +101,7 @@ function exportCsv(state) {
           set.weight || 0,
           set.reps || 0,
           Math.round((Number(set.weight) || 0) * (Number(set.reps) || 0) * 100) / 100,
+          set.drop ? 'yes' : 'no',
         ]);
       });
     }
@@ -113,6 +114,7 @@ function exportCsv(state) {
 function exportBackup() {
   const backup = buildBackup();
   download(`reps-backup-${todayKey()}.json`, JSON.stringify(backup, null, 2), 'application/json');
+  markBackup();
   toast('Backup downloaded.');
 }
 
@@ -522,7 +524,14 @@ export function renderSettings(view, state) {
             : ''
         }
         <p class="tiny muted" style="margin-top:10px">
-          Last export recommendation: keep one backup per month. Deleted history cannot be recovered.
+          ${
+            lastBackup()?.at
+              ? `Last backup: ${esc(
+                  formatDate(lastBackup().at, { day: 'numeric', month: 'short', year: 'numeric' })
+                )}.`
+              : 'No backup yet. Export a JSON file to keep your history safe.'
+          }
+          Keep one backup per month. Deleted history cannot be recovered.
         </p>
       </section>
 
@@ -533,7 +542,7 @@ export function renderSettings(view, state) {
             <p class="card-title">Reps</p>
             <p class="small muted" style="margin-top:2px">Training &amp; habits, offline by design.</p>
           </div>
-          <span class="pill">Version 2.0</span>
+          <span class="pill">Version 2.1</span>
         </div>
         <div class="divider"></div>
         <p class="hint">

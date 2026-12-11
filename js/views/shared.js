@@ -518,7 +518,9 @@ export function openDaySheet(key) {
                       <p class="tiny muted tabular" style="margin-top:1px">${(exercise.sets || [])
                         .map(
                           (set) =>
-                            `${set.weight ? fmtWeight(getState(), set.weight, { suffix: false }) : 'BW'}×${set.reps}`
+                            `${set.drop ? '↓' : ''}${
+                              set.weight ? fmtWeight(getState(), set.weight, { suffix: false }) : 'BW'
+                            }×${set.reps}`
                         )
                         .join(' · ')}</p>
                     </div>`

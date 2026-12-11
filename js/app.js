@@ -101,6 +101,11 @@ initRestTimer();
 render(true);
 startReminders();
 
+// Ask the browser to keep this site's data, so iOS and storage cleanup do not remove it.
+if (navigator.storage?.persist) {
+  navigator.storage.persist().catch(() => {});
+}
+
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
