@@ -1,210 +1,366 @@
-// Home dashboard — today's activity, in one short scroll.
-import { getState } from '../store.js';
+// Home — today at a glance: the workout, the habits, the week.
+import { getState } from '../store.js?v=2';
 import {
-  creatineStats,
-  dayPlan,
-  habitDoneIds,
-  scheduledHabits,
-  weekStats,
-  workoutLog,
-  workoutProgress,
+  exerciseStats,
+  habitDayProgress,
+  habitStats,
+  habitsForDate,
+  habitValue,
+  logEntriesBetween,
+  monthStats,
+  nextRestDay,
+  nextWorkoutDay,
+  planForDate,
+  sessionStats,
+  toDisplayWeight,
+  unitLabel,
+  weekOverview,
   workoutStreak,
-} from '../selectors.js';
+} from '../selectors.js?v=2';
+import { discardWorkout, startEmptyWorkout, startWorkout } from '../actions.js?v=2';
 import {
-  completeWorkout,
-  setCreatineTaken,
-  toggleExerciseDone,
-  toggleHabit,
-} from '../actions.js';
-import { formatLong, greeting, timeLabel, todayKey } from '../date.js';
-import { esc, icon, ring, toast } from '../ui.js';
-import { navigate } from '../router.js';
-import { motivation, openProfileSwitcher, profileChip } from './shared.js';
+  formatDate,
+  formatDuration,
+  formatLong,
+  greeting,
+  minutesOf,
+  nowMinutes,
+  startOfWeek,
+  todayKey,
+  WEEKDAYS_MIN,
+} from '../date.js?v=2';
+import { confirmDialog, esc, fmtNumber, icon, toast } from '../ui.js?v=2';
+import { navigate } from '../router.js?v=2';
+import {
+  avatarHTML,
+  habitRowHTML,
+  handleHabitAction,
+  openDaySheet,
+  openHabitEditor,
+  openHabitSheet,
+} from './shared.js?v=2';
 
-export function renderHome(view, profile) {
-  view.onchange = null;
+function estimateMinutes(plan) {
+  const sets = plan.exercises.reduce((sum, exercise) => sum + (Number(exercise.sets) || 0), 0);
+  return Math.max(10, Math.round(sets * 2.6));
+}
+
+function heroCard(state, plan, log, session) {
   const today = todayKey();
-  const plan = dayPlan(profile, today);
-  const log = plan.rest ? null : workoutLog(profile, today);
-  const progress = log ? workoutProgress(log) : { total: 0, done: 0, pct: 0, complete: false };
-  const habits = scheduledHabits(profile, today);
-  const doneIds = habitDoneIds(profile, today);
-  const habitDone = habits.filter((habit) => doneIds.includes(habit.id)).length;
-  const habitPct = habits.length ? Math.round((habitDone / habits.length) * 100) : 0;
-  const creatine = creatineStats(profile, today);
-  const week = weekStats(profile, today);
-  const streak = workoutStreak(profile, today);
 
-  const workoutCard = plan.rest
-    ? `<section class="card">
-        <div class="between">
-          <div>
-            <p class="eyebrow">Today</p>
-            <h2 class="card-title" style="font-size:24px;margin-top:4px">Rest day</h2>
-            <p class="small muted" style="margin-top:4px">Recovery is part of the plan.</p>
-          </div>
-          <span class="pill grey" style="height:30px;padding:0 12px;letter-spacing:0.08em">REST DAY</span>
-        </div>
-      </section>`
-    : `<section class="card">
-        <div class="between" style="align-items:flex-start">
-          <div class="grow">
-            <p class="eyebrow">Today's workout</p>
-            <h2 class="card-title" style="font-size:21px;margin-top:3px">${esc(log.name)}</h2>
-            <p class="small muted" style="margin-top:3px">${progress.done} of ${progress.total} exercises done</p>
-          </div>
-          ${ring(progress.pct, { size: 58 })}
-        </div>
-        <div class="progress" style="margin-top:14px"><span style="width:${progress.pct}%"></span></div>
-        <div class="list" style="margin-top:4px">
-          ${log.exercises
-            .map(
-              (ex) => `<div class="list-item" style="padding:11px 0">
-                <button class="check" role="checkbox" aria-checked="${ex.done}" data-ex="${ex.id}"
-                  aria-label="${esc(ex.name)}">${icon('check')}</button>
-                <div class="item-main">
-                  <p class="item-name ${ex.done ? 'done' : ''}">${esc(ex.name)}</p>
-                  <p class="item-meta">${ex.sets} × ${esc(ex.reps || '—')}${ex.weight ? ` · ${esc(ex.weight)} kg` : ''}</p>
-                </div>
-              </div>`
-            )
-            .join('')}
-        </div>
-        <div class="row" style="margin-top:12px">
-          ${
-            progress.complete
-              ? `<span class="pill green" style="height:34px;padding:0 12px">${icon('check', { size: 15 })}Workout complete</span>
-                 <button class="btn ghost small" data-open-workouts>Review</button>`
-              : `<button class="btn primary small" data-complete-workout>${icon('check', { size: 16 })}Mark complete</button>
-                 <button class="btn ghost small" data-open-workouts>${icon('dumbbell', { size: 15 })}Open</button>`
-          }
-        </div>
-      </section>`;
+  if (session) {
+    const stats = sessionStats(session);
+    return `<section class="hero">
+      <div class="between">
+        <p class="eyebrow">In progress</p>
+        <span class="pill accent">${icon('timer', { size: 12 })}${stats.pct}%</span>
+      </div>
+      <h2 class="hero-title" style="margin-top:8px">${esc(session.name)}</h2>
+      <p class="small muted" style="margin-top:3px">${stats.setsDone} of ${stats.setsTotal} sets done · ${esc(
+        formatDuration((Date.now() - new Date(session.startedAt).getTime()) / 1000)
+      )} so far</p>
+      <div class="progress" style="margin-top:14px"><span style="width:${stats.pct}%"></span></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn primary grow" data-resume>${icon('play', { size: 15 })}Resume workout</button>
+        <button class="btn ghost" data-discard-session>Discard</button>
+      </div>
+    </section>`;
+  }
 
-  const creatineCard = `<section class="card tight">
-    <div class="between">
-      <div class="row">
-        <span style="width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:var(--green-soft);color:var(--green)">
-          ${icon('droplet', { size: 18 })}
+  if (log) {
+    const stats = exerciseStats(log.exercises);
+    return `<section class="hero">
+      <div class="between">
+        <p class="eyebrow">Completed today</p>
+        <span class="pill green">${icon('check', { size: 12 })}Done</span>
+      </div>
+      <h2 class="hero-title" style="margin-top:8px">${esc(log.name)}</h2>
+      <div class="row" style="gap:16px;margin-top:12px">
+        <div><div class="stat-value sm">${stats.setsDone}</div><div class="stat-label">sets</div></div>
+        <div><div class="stat-value sm">${fmtNumber(
+          Math.round(toDisplayWeight(state, stats.volume))
+        )}</div><div class="stat-label">volume ${esc(unitLabel(state))}</div></div>
+        <div><div class="stat-value sm">${log.durationSec ? esc(formatDuration(log.durationSec)) : '—'}</div><div class="stat-label">duration</div></div>
+      </div>
+      <button class="btn ghost block" style="margin-top:16px" data-open-today>${icon('note', { size: 16 })}View workout</button>
+    </section>`;
+  }
+
+  if (plan.rest) {
+    const upNext = nextWorkoutDay(state, today);
+    return `<section class="hero">
+      <div class="between">
+        <p class="eyebrow">Today</p>
+        <span class="pill">${icon('moon', { size: 12 })}Rest day</span>
+      </div>
+      <div class="row" style="margin-top:14px;gap:14px">
+        <span style="width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);flex:none">
+          ${icon('moon', { size: 24 })}
         </span>
-        <div>
-          <p class="card-title">Creatine</p>
-          <p class="small muted">${
-            !creatine.enabled
-              ? 'Reminders off'
-              : creatine.takenToday
-                ? `Taken today · ${creatine.streak} day streak`
-                : creatine.due
-                  ? 'Due now — mark it when you take it'
-                  : `Reminder at ${timeLabel(creatine.time)}`
-          }</p>
+        <div class="grow">
+          <h2 class="hero-title">Rest day</h2>
+          <p class="small muted" style="margin-top:2px">Recovery is part of the plan. Sleep, water, easy movement.</p>
         </div>
       </div>
       ${
-        creatine.enabled
-          ? `<button class="btn small ${creatine.takenToday ? 'ghost' : 'primary'}" data-creatine>
-              ${creatine.takenToday ? 'Undo' : 'Mark taken'}
-            </button>`
-          : `<button class="btn small ghost" data-open-profile>Turn on</button>`
+        upNext
+          ? `<div class="between" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline)">
+              <div>
+                <p class="field-label">Next workout</p>
+                <p class="item-name" style="margin-top:2px">${esc(upNext.plan.name)}</p>
+              </div>
+              <span class="pill">${esc(formatDate(upNext.key, { weekday: 'long' }))}</span>
+            </div>`
+          : ''
+      }
+      <div class="row" style="margin-top:14px">
+        <button class="btn ghost grow" data-go-workouts>View plan</button>
+        <button class="btn primary grow" data-train-anyway>${icon('play', { size: 14 })}Train anyway</button>
+      </div>
+    </section>`;
+  }
+
+  const sets = plan.exercises.reduce((sum, exercise) => sum + (Number(exercise.sets) || 0), 0);
+  const preview = plan.exercises.slice(0, 4);
+  return `<section class="hero">
+    <div class="between">
+      <p class="eyebrow">Today's workout</p>
+      <span class="pill accent">${esc(plan.splitName)}</span>
+    </div>
+    <h2 class="hero-title" style="margin-top:8px">${esc(plan.name)}</h2>
+    <p class="small muted" style="margin-top:3px">${plan.exercises.length} exercises · ${sets} sets · about ${estimateMinutes(
+      plan
+    )} min</p>
+    <div class="list" style="margin-top:10px">
+      ${preview
+        .map(
+          (exercise) => `<div class="list-item" style="padding:8px 0">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none"></span>
+            <div class="item-main">
+              <p class="item-name" style="font-size:14.5px">${esc(exercise.name)}</p>
+            </div>
+            <span class="tiny muted tabular">${exercise.sets} × ${esc(exercise.reps)}</span>
+          </div>`
+        )
+        .join('')}
+      ${
+        plan.exercises.length > preview.length
+          ? `<p class="tiny muted" style="padding-top:8px">+ ${plan.exercises.length - preview.length} more</p>`
+          : ''
       }
     </div>
+    <button class="btn primary block" style="margin-top:14px;height:48px;font-size:16px" data-start>
+      ${icon('play', { size: 16 })}Start workout
+    </button>
   </section>`;
+}
 
-  const habitsCard = `<section class="card">
-    <div class="between">
-      <h2 class="card-title">Habits</h2>
-      <span class="pill ${habitPct === 100 ? 'green' : ''}">${habitDone} / ${habits.length}</span>
-    </div>
-    ${
-      habits.length
-        ? `<div class="progress" style="margin-top:10px"><span style="width:${habitPct}%"></span></div>
-           <div class="list" style="margin-top:4px">
-             ${habits
-               .map(
-                 (habit) => `<div class="list-item" style="padding:10px 0">
-                   <button class="check square" role="checkbox" aria-checked="${doneIds.includes(habit.id)}"
-                     data-habit="${habit.id}" aria-label="${esc(habit.name)}">${icon('check')}</button>
-                   <div class="item-main"><p class="item-name ${doneIds.includes(habit.id) ? 'done' : ''}" style="font-size:14.5px">${esc(habit.name)}</p></div>
-                 </div>`
-               )
-               .join('')}
-           </div>`
-        : '<p class="hint" style="margin-top:8px">No habits scheduled today. Add some in the Habits tab.</p>'
-    }
-  </section>`;
+export function renderHome(view, state) {
+  view.onchange = null;
+  view.oninput = null;
+  view.onpointerdown = null;
+
+  const today = todayKey();
+  const plan = planForDate(state, today);
+  const log = state.logs.workouts[today] || null;
+  const session = state.session;
+  const habits = habitsForDate(state, today);
+  const progress = habitDayProgress(state, today);
+  const stats = habitStats(state, today);
+  const streak = workoutStreak(state, today);
+  const month = monthStats(state, today);
+  const rest = nextRestDay(state, today);
+  const week = weekOverview(state, today);
+
+  const weekStart = startOfWeek(today);
+  const weekVolume = logEntriesBetween(state, weekStart, today).reduce(
+    (sum, [, entry]) => sum + exerciseStats(entry.exercises).volume,
+    0
+  );
+
+  const dueHabit = habits.find(
+    (habit) => habit.time && habitValue(state, today, habit.id) < habit.target && nowMinutes() >= (minutesOf(habit.time) ?? 9999)
+  );
+
+  const habitRows = habits.length
+    ? habits.map((habit) => habitRowHTML(state, habit, today)).join('')
+    : `<p class="hint" style="padding:6px 0 12px">No habits for today. Add one to start a small daily win.</p>`;
 
   view.innerHTML = `
     <header class="view-head">
       <div class="between">
         <p class="eyebrow">${esc(formatLong(today))}</p>
-        ${profileChip(profile)}
+        <button class="chip" data-go-settings aria-label="Open settings">
+          ${avatarHTML(state, { size: 20, cls: 'sm' })}
+          <span>${esc(state.settings.name)}</span>
+          ${icon('chevronRight', { size: 13 })}
+        </button>
       </div>
-      <h1 class="title" style="margin-top:10px">${greeting()}, ${esc(profile.name)}</h1>
-      <p class="subtitle">${esc(motivation(today))}</p>
+      <h1 class="title" style="margin-top:12px">${greeting()},<br />${esc(state.settings.name)}</h1>
+      <p class="subtitle">${esc(state.settings.customGoal || state.settings.goal)}${
+        streak > 0 ? ` · ${streak} workout streak` : ''
+      }</p>
     </header>
 
     <div class="stack">
-      ${workoutCard}
-      ${creatineCard}
-      ${habitsCard}
+      ${
+        state.settings.name === 'Athlete'
+          ? `<div class="banner">${icon('sparkles', { size: 16 })}<span class="grow">Make Reps yours. Add your name, goal and colours.</span><button class="btn small ghost" data-go-settings>Set up</button></div>`
+          : ''
+      }
+      ${heroCard(state, plan, log, session)}
+
+      <section class="card">
+        <div class="stats-grid three">
+          <div class="stat">
+            <div class="stat-value">${streak}${streak > 0 ? icon('flame', { size: 15, cls: 'muted' }) : ''}</div>
+            <div class="stat-label">Workout streak</div>
+          </div>
+          <div class="stat">
+            <div class="stat-value">${month.completed}<span class="muted" style="font-size:14px">/${month.scheduled}</span></div>
+            <div class="stat-label">This month</div>
+          </div>
+          <div class="stat">
+            <div class="stat-value">${fmtNumber(Math.round(toDisplayWeight(state, weekVolume)))}</div>
+            <div class="stat-label">Volume ${esc(unitLabel(state))}</div>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="between">
+          <div class="row" style="gap:8px">
+            <span class="setting-icon" style="width:28px;height:28px">${icon('moon', { size: 15 })}</span>
+            <span class="small">Next rest day</span>
+          </div>
+          <span class="small muted">${
+            rest ? esc(formatDate(rest.key, { weekday: 'long' })) : 'None soon'
+          }</span>
+        </div>
+      </section>
+
+      ${
+        dueHabit
+          ? `<div class="banner amber">${icon('bell', { size: 15 })}<span class="grow">${esc(
+              dueHabit.name
+            )} is due now.</span><button class="btn small ghost" data-open-habit="${dueHabit.id}">Open</button></div>`
+          : ''
+      }
+
+      <section class="card">
+        <div class="between">
+          <div>
+            <h2 class="card-title">Daily habits</h2>
+            <p class="item-meta">${progress.done} of ${progress.total} today${
+              stats.todayTotal ? ` · ${stats.weekPct}% this week` : ''
+            }${stats.currentStreak > 0 ? ` · ${stats.currentStreak} day streak` : ''}</p>
+          </div>
+          <div class="row" style="gap:4px">
+            <button class="btn-icon plain" data-manage-habits aria-label="Manage habits">${icon('settings', {
+              size: 18,
+            })}</button>
+            <button class="btn-icon" data-add-habit aria-label="Add habit">${icon('plus', { size: 18 })}</button>
+          </div>
+        </div>
+        <div class="progress thin" style="margin:9px 0 2px"><span style="width:${progress.pct}%"></span></div>
+        <div class="list">${habitRows}</div>
+        ${
+          habits.length
+            ? `<button class="btn ghost block small" style="margin-top:10px" data-add-habit>${icon('plus', {
+                size: 14,
+              })}New habit</button>`
+            : ''
+        }
+      </section>
 
       <section class="card">
         <div class="between">
           <h2 class="card-title">This week</h2>
-          <button class="btn small ghost" data-open-habits>${icon('habits', { size: 15 })}Progress</button>
+          <button class="btn small ghost" data-go-workouts>Plan${icon('chevronRight', { size: 13 })}</button>
         </div>
-        <div class="stats-grid" style="margin-top:12px">
-          <div class="stat">
-            <div class="stat-value">${streak}${streak > 0 ? icon('flame', { size: 16, cls: 'green' }) : ''}</div>
-            <div class="stat-label">Workout streak</div>
-          </div>
-          <div class="stat">
-            <div class="stat-value">${week.workoutsCompleted}<span class="muted" style="font-size:14px">/${week.workoutsScheduled}</span></div>
-            <div class="stat-label">Workouts this week</div>
-          </div>
-          <div class="stat">
-            <div class="stat-value">${week.habitPct}%</div>
-            <div class="stat-label">Habits this week</div>
-          </div>
-          <div class="stat">
-            <div class="stat-value">${week.exercisesDone}</div>
-            <div class="stat-label">Exercises done</div>
-          </div>
+        <div class="week-strip" style="margin-top:12px">
+          ${week
+            .map((day) => {
+              const done = day.status === 'completed';
+              const training = !day.plan.rest;
+              return `<button class="week-day ${training ? 'training' : ''} ${day.isToday ? 'today' : ''}"
+                data-open-day="${day.key}" aria-label="${esc(formatDate(day.key))}">
+                <span class="dow">${WEEKDAYS_MIN[day.weekday]}</span>
+                <span class="dot" style="${done ? 'background:var(--green)' : ''}"></span>
+                <span class="label">${esc(done ? day.log.name : day.plan.rest ? 'Rest' : day.plan.name)}</span>
+              </button>`;
+            })
+            .join('')}
         </div>
       </section>
     </div>`;
 
-  view.onclick = (event) => {
+  view.onclick = async (event) => {
     const target = event.target;
-    const exercise = target.closest('[data-ex]');
-    if (exercise) {
-      toggleExerciseDone(profile.id, today, exercise.dataset.ex);
-      const fresh = getState();
-      const updated = workoutProgress(workoutLog(fresh.profiles[profile.id], today));
-      if (updated.complete) toast('Workout complete.');
+
+    if (handleHabitAction(event, today)) return;
+
+    const addHabit = target.closest('[data-add-habit]');
+    if (addHabit) {
+      openHabitEditor();
       return;
     }
-    const habit = target.closest('[data-habit]');
-    if (habit) {
-      toggleHabit(profile.id, today, habit.dataset.habit);
+
+    const habitInfo = target.closest('[data-habit-row]');
+    if (habitInfo) {
+      openHabitSheet(habitInfo.dataset.habitRow);
       return;
     }
-    if (target.closest('[data-creatine]')) {
-      setCreatineTaken(profile.id, today, !creatine.takenToday);
-      toast(creatine.takenToday ? 'Creatine unchecked.' : 'Creatine taken.');
+
+    const openHabit = target.closest('[data-open-habit]');
+    if (openHabit) {
+      openHabitSheet(openHabit.dataset.openHabit);
       return;
     }
-    if (target.closest('[data-complete-workout]')) {
-      completeWorkout(profile.id, today);
-      toast('Workout complete.');
+
+    const start = target.closest('[data-start]');
+    if (start) {
+      if (startWorkout({ key: today })) navigate('session');
+      else if (getState().session) navigate('session');
+      else toast('There is no workout planned for today.');
       return;
     }
-    if (target.closest('[data-switch-profile]')) {
-      openProfileSwitcher();
+
+    if (target.closest('[data-resume]')) {
+      navigate('session');
       return;
     }
-    if (target.closest('[data-open-workouts]')) navigate('workouts');
-    else if (target.closest('[data-open-habits]')) navigate('habits');
-    else if (target.closest('[data-open-profile]')) navigate('profile');
+
+    if (target.closest('[data-discard-session]')) {
+      const ok = await confirmDialog({
+        title: 'Discard this workout?',
+        message: 'Sets you logged in this session will be deleted. Saved workouts are not touched.',
+        confirmLabel: 'Discard',
+        danger: true,
+      });
+      if (ok) {
+        discardWorkout();
+        toast('Workout discarded.');
+      }
+      return;
+    }
+
+    if (target.closest('[data-train-anyway]')) {
+      if (startEmptyWorkout('Workout')) navigate('session');
+      return;
+    }
+
+    if (target.closest('[data-open-today]')) {
+      openDaySheet(today);
+      return;
+    }
+
+    const day = target.closest('[data-open-day]');
+    if (day) {
+      openDaySheet(day.dataset.openDay);
+      return;
+    }
+
+    if (target.closest('[data-go-workouts]')) navigate('workouts');
+    else if (target.closest('[data-go-settings]')) navigate('settings');
+    else if (target.closest('[data-manage-habits]')) navigate('settings');
   };
 }

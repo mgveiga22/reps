@@ -1,0 +1,564 @@
+// Progress — statistics, charts, personal records and history.
+import { getState } from '../store.js?v=2';
+import {
+  RANGES,
+  bodyweightSeries,
+  calendarMonth,
+  exerciseNames,
+  exerciseStats,
+  fmtWeight,
+  logEntriesBetween,
+  monthStats,
+  muscleBreakdown,
+  personalRecords,
+  rangeStart,
+  strengthSeries,
+  toDisplayWeight,
+  totals,
+  unitLabel,
+  volumeSeries,
+  workoutHistory,
+  workoutStreak,
+} from '../selectors.js?v=2';
+import { deleteWorkout, removeBodyweight, saveWorkoutNotes, setBodyweight } from '../actions.js?v=2';
+import { addMonths, formatDate, formatDuration, parseKey, startOfMonth, todayKey, WEEKDAYS_SHORT } from '../date.js?v=2';
+import { confirmDialog, esc, fmtNumber, icon, openSheet, requestRender, toast } from '../ui.js?v=2';
+import { barChart, bindCharts, distribution, lineChart } from '../chart.js?v=2';
+import { openDaySheet, openTextSheet } from './shared.js?v=2';
+
+let range = 'month';
+let selectedExercise = null;
+let monthKey = startOfMonth(todayKey());
+let showAllPrs = false;
+let showAllHistory = false;
+let chartsBound = false;
+
+const RANGE_TITLE = {
+  week: 'Last 7 days',
+  month: 'Last 30 days',
+  '3m': 'Last 3 months',
+  year: 'Last 12 months',
+  all: 'All time',
+};
+
+function volumeLabel(state, kg) {
+  const display = toDisplayWeight(state, kg);
+  return `${fmtNumber(display, 1)} ${unitLabel(state)}`;
+}
+
+function rangeNumbers(state, from) {
+  let sets = 0;
+  let volume = 0;
+  let seconds = 0;
+  let workouts = 0;
+  for (const [, log] of logEntriesBetween(state, from)) {
+    const stats = exerciseStats(log.exercises);
+    sets += stats.setsDone;
+    volume += stats.volume;
+    seconds += Number(log.durationSec) || 0;
+    workouts += 1;
+  }
+  return { sets, volume, minutes: Math.round(seconds / 60), workouts };
+}
+
+function bodyweightSummary(state) {
+  const entries = Object.entries(state.logs.bodyweight)
+    .filter(([key, value]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && Number(value) > 0)
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  if (!entries.length) return { latest: null, previous: null, delta: 0 };
+  const latest = entries[entries.length - 1];
+  const previous = entries.length > 1 ? entries[entries.length - 2] : null;
+  const latestDisplay = toDisplayWeight(state, latest[1]);
+  const previousDisplay = previous ? toDisplayWeight(state, previous[1]) : null;
+  return {
+    latest: { key: latest[0], kg: latest[1], display: latestDisplay },
+    previous: previous ? { key: previous[0], kg: previous[1], display: previousDisplay } : null,
+    delta: previousDisplay === null ? 0 : Math.round((latestDisplay - previousDisplay) * 10) / 10,
+  };
+}
+
+function openWorkoutMenu(key) {
+  const state = getState();
+  const log = state.logs.workouts[key];
+  if (!log) return;
+  const stats = exerciseStats(log.exercises);
+
+  openSheet({
+    title: log.name || 'Workout',
+    subtitle: `${formatDate(key, { weekday: 'long', day: 'numeric', month: 'long' })} · ${stats.setsDone} sets`,
+    body: `<div class="stack">
+      <div class="stats-grid three">
+        <div class="stat">
+          <div class="stat-value sm">${fmtNumber(toDisplayWeight(state, stats.volume), 0)}</div>
+          <div class="stat-label">Volume ${esc(unitLabel(state))}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value sm">${stats.setsDone}</div>
+          <div class="stat-label">Sets</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value sm">${log.durationSec ? esc(formatDuration(log.durationSec)) : '—'}</div>
+          <div class="stat-label">Duration</div>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">Notes</span>
+        <p class="small ${log.notes ? '' : 'muted'}">${log.notes ? esc(log.notes) : 'No notes for this workout.'}</p>
+      </div>
+      <button class="btn ghost block" data-edit-notes>${icon('pencil', { size: 16 })}Edit notes</button>
+      <button class="btn danger block" data-delete-workout>${icon('trash', { size: 16 })}Delete workout</button>
+    </div>`,
+    onMount(sheet, close) {
+      sheet.addEventListener('click', async (event) => {
+        if (event.target.closest('[data-edit-notes]')) {
+          openTextSheet({
+            title: 'Workout notes',
+            subtitle: 'How did it feel? Anything to remember for next time.',
+            multiline: true,
+            value: getState().logs.workouts[key]?.notes || '',
+            placeholder: 'Felt strong, add 2.5 kg next week…',
+            confirmLabel: 'Save notes',
+            onSave(value) {
+              saveWorkoutNotes(key, value);
+              toast('Notes saved.');
+              return true;
+            },
+          });
+          return;
+        }
+        if (event.target.closest('[data-delete-workout]')) {
+          const ok = await confirmDialog({
+            title: 'Delete this workout?',
+            message: 'This session, and every set in it, is removed from your history. This cannot be undone.',
+            confirmLabel: 'Delete workout',
+            danger: true,
+          });
+          if (!ok) return;
+          deleteWorkout(key);
+          close();
+          toast('Workout deleted.');
+        }
+      });
+    },
+  });
+}
+
+function openBodyweightSheet() {
+  const state = getState();
+  const today = todayKey();
+  const unit = unitLabel(state);
+  const current = state.logs.bodyweight[today] ? toDisplayWeight(state, state.logs.bodyweight[today]) : '';
+
+  openTextSheet({
+    title: 'Log bodyweight',
+    subtitle: 'One weigh-in a day is enough. Morning, after the bathroom, is most consistent.',
+    label: `Weight (${unit})`,
+    value: current ? String(current) : '',
+    placeholder: unit === 'lb' ? 'e.g. 172.5' : 'e.g. 78.4',
+    confirmLabel: 'Save weight',
+    onSave(value) {
+      const n = Number(String(value).replace(',', '.'));
+      if (!Number.isFinite(n) || n <= 0) {
+        toast('Enter a weight first.');
+        return false;
+      }
+      const kg = unit === 'lb' ? n / 2.20462 : n;
+      if (kg < 20 || kg > 500) {
+        toast('That weight looks out of range.');
+        return false;
+      }
+      if (!setBodyweight(today, kg)) {
+        toast('Could not save that weight.');
+        return false;
+      }
+      toast('Bodyweight saved.');
+      return true;
+    },
+  });
+}
+
+export function renderProgress(view, state) {
+  if (!chartsBound) {
+    bindCharts(view);
+    chartsBound = true;
+  }
+
+  const today = todayKey();
+  const from = rangeStart(state, range, today);
+  const all = totals(state);
+  const inRange = rangeNumbers(state, from);
+  const streak = workoutStreak(state, today);
+  const month = monthStats(state, today);
+  const unit = unitLabel(state);
+  const history = workoutHistory(state);
+  const prs = personalRecords(state);
+  const weight = bodyweightSummary(state);
+
+  const names = exerciseNames(state);
+  if (!selectedExercise || !names.includes(selectedExercise)) {
+    selectedExercise =
+      names.find((name) => strengthSeries(state, name, from).length > 0) || names[0] || '';
+  }
+  const strength = strengthSeries(state, selectedExercise, from);
+  const strengthDelta =
+    strength.length > 1 ? Math.round((strength[strength.length - 1].value - strength[0].value) * 10) / 10 : 0;
+  const volume = volumeSeries(state, from, range);
+  const weightSeries = bodyweightSeries(state, from);
+  const muscles = muscleBreakdown(state, from).map((row) => ({
+    ...row,
+    valueLabel: `${row.value} ${row.value === 1 ? 'set' : 'sets'}`,
+  }));
+  const calendar = calendarMonth(state, monthKey, today);
+  const canGoNext = monthKey < startOfMonth(today);
+  const visiblePrs = showAllPrs ? prs : prs.slice(0, 8);
+  const visibleHistory = showAllHistory ? history : history.slice(0, 8);
+
+  view.innerHTML = `
+    <header class="view-head">
+      <p class="eyebrow">Your training</p>
+      <h1 class="title" style="margin-top:8px">Progress</h1>
+      <p class="subtitle">${esc(RANGE_TITLE[range] || 'Last 30 days')} · ${inRange.workouts} workout${
+        inRange.workouts === 1 ? '' : 's'
+      }</p>
+    </header>
+
+    <div class="stack">
+      <section class="card">
+        <div class="between" style="align-items:flex-start">
+          <div>
+            <p class="eyebrow">All time</p>
+            <p class="stat-hero" style="margin-top:6px">${fmtNumber(all.workouts)}</p>
+            <p class="small muted">workouts completed</p>
+          </div>
+          <span class="pill ${streak > 0 ? 'green' : ''}">
+            ${icon('flame', { size: 13 })}${streak} streak
+          </span>
+        </div>
+        <div class="divider"></div>
+        <div class="stats-grid three">
+          <div class="stat plain">
+            <div class="stat-value sm">${fmtNumber(inRange.sets)}</div>
+            <div class="stat-label">Sets</div>
+          </div>
+          <div class="stat plain">
+            <div class="stat-value sm">${fmtNumber(toDisplayWeight(state, inRange.volume), 0)}<span class="muted" style="font-size:11.5px"> ${esc(
+              unit
+            )}</span></div>
+            <div class="stat-label">Volume</div>
+          </div>
+          <div class="stat plain">
+            <div class="stat-value sm">${fmtNumber(inRange.minutes)}<span class="muted" style="font-size:11.5px"> min</span></div>
+            <div class="stat-label">Trained</div>
+          </div>
+        </div>
+        <p class="tiny muted" style="margin-top:12px">
+          This month: ${month.completed}${month.scheduled ? ` of ${month.scheduled} planned` : ''} workouts.
+          ${all.volume ? `${volumeLabel(state, all.volume)} lifted in total.` : ''}
+        </p>
+      </section>
+
+      <div class="segmented" role="group" aria-label="Time range">
+        ${RANGES.map(
+          (entry) =>
+            `<button data-range="${entry.id}" aria-pressed="${entry.id === range}">${esc(entry.label)}</button>`
+        ).join('')}
+      </div>
+
+      <section class="card">
+        <div class="between" style="margin-bottom:10px">
+          <div>
+            <h2 class="card-title">Strength</h2>
+            <p class="item-meta">Estimated 1RM over time</p>
+          </div>
+          ${
+            strength.length > 1 && strengthDelta
+              ? `<span class="pill ${strengthDelta > 0 ? 'green' : ''}">${icon('trend', { size: 12 })}${strengthDelta > 0
+                  ? '+'
+                  : ''}${fmtNumber(strengthDelta, 1)} ${esc(unit)}</span>`
+              : ''
+          }
+        </div>
+        ${
+          names.length
+            ? `<select class="select" data-exercise aria-label="Exercise">
+                ${names
+                  .map(
+                    (name) =>
+                      `<option value="${esc(name)}" ${name === selectedExercise ? 'selected' : ''}>${esc(name)}</option>`
+                  )
+                  .join('')}
+              </select>`
+            : ''
+        }
+        <div style="margin-top:12px">
+          ${
+            strength.length > 1
+              ? lineChart({ points: strength, unit: ` ${unit}`, height: 160 })
+              : strength.length === 1
+                ? `<div class="stat" style="padding:16px">
+                    <div class="stat-value">${fmtNumber(strength[0].value, 1)}<span class="muted" style="font-size:13px"> ${esc(
+                      unit
+                    )}</span></div>
+                    <div class="stat-label">Estimated 1RM · ${esc(strength[0].label)}</div>
+                  </div>
+                  <p class="tiny muted" style="margin-top:8px">One session in this period. Log ${esc(
+                    selectedExercise || 'this exercise'
+                  )} again to see the trend.</p>`
+                : `<div class="chart-empty">No sets logged yet. Finish a workout to see your strength curve.</div>`
+          }
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head" style="margin-bottom:6px">
+          <div>
+            <h2 class="card-title">Training volume</h2>
+            <p class="item-meta">${range === 'week' ? 'Per day' : 'Per week'} · weight × reps</p>
+          </div>
+          <span class="pill">${esc(unit)}</span>
+        </div>
+        ${barChart({ bars: volume, unit: ` ${unit}`, height: 150 })}
+      </section>
+
+      <section class="card">
+        <div class="between" style="align-items:flex-start">
+          <div>
+            <h2 class="card-title">Bodyweight</h2>
+            <p class="item-meta">${
+              weight.latest
+                ? `Last logged ${esc(formatDate(weight.latest.key, { day: 'numeric', month: 'short' }))}`
+                : 'No weigh-ins yet'
+            }</p>
+          </div>
+          ${
+            weight.latest
+              ? `<div style="text-align:right">
+                  <p class="stat-value sm">${fmtNumber(weight.latest.display, 1)}<span class="muted" style="font-size:11.5px"> ${esc(
+                    unit
+                  )}</span></p>
+                  ${
+                    weight.delta
+                      ? `<p class="tiny muted">${weight.delta > 0 ? '+' : ''}${fmtNumber(weight.delta, 1)} ${esc(
+                          unit
+                        )} since last</p>`
+                      : ''
+                  }
+                </div>`
+              : ''
+          }
+        </div>
+        <div style="margin-top:10px">
+          ${
+            weightSeries.length > 1
+              ? lineChart({ points: weightSeries, unit: ` ${unit}`, height: 140 })
+              : weightSeries.length === 1
+                ? `<div class="banner">${icon('scale', { size: 16 })}One weigh-in logged. Add another to see the trend.</div>`
+                : `<div class="chart-empty">Log your weight to follow the trend.</div>`
+          }
+        </div>
+        <div class="row" style="margin-top:12px;gap:8px">
+          <button class="btn ghost grow" data-log-weight>${icon('scale', { size: 16 })}${
+            state.logs.bodyweight[today] ? 'Update today' : 'Log weight'
+          }</button>
+          ${
+            state.logs.bodyweight[today]
+              ? `<button class="btn danger" data-remove-weight aria-label="Remove today’s weight">${icon('trash', {
+                  size: 16,
+                })}</button>`
+              : ''
+          }
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="between" style="margin-bottom:8px">
+          <div>
+            <h2 class="card-title">Personal records</h2>
+            <p class="item-meta">Best estimated 1RM per exercise</p>
+          </div>
+          <span class="pill">${prs.length}</span>
+        </div>
+        ${
+          visiblePrs.length
+            ? `<div>${visiblePrs
+                .map(
+                  (record) => `<button class="pr-row" data-open-day="${record.date}" style="width:100%;text-align:left">
+                    <span class="setting-icon amber">${icon('trophy', { size: 16 })}</span>
+                    <span class="item-main">
+                      <span class="item-name" style="display:block">${esc(record.name)}</span>
+                      <span class="item-meta" style="display:block">${esc(
+                        fmtWeight(state, record.weight)
+                      )} × ${record.reps} · ${esc(formatDate(record.date, { day: 'numeric', month: 'short' }))}</span>
+                    </span>
+                    <span class="tabular" style="font-size:13px;color:var(--muted);flex:none">
+                      ${fmtNumber(toDisplayWeight(state, record.e1rm), 1)} ${esc(unit)}
+                    </span>
+                  </button>`
+                )
+                .join('')}</div>
+            ${prs.length > 8 ? `<button class="btn ghost block" style="margin-top:10px" data-toggle-prs>${
+              showAllPrs ? 'Show less' : `Show all ${prs.length}`
+            }</button>` : ''}`
+            : `<p class="hint" style="padding:8px 0">No records yet. Finish a workout with weights to set your first PR.</p>`
+        }
+      </section>
+
+      <section class="card">
+        <div class="card-head" style="margin-bottom:10px">
+          <div>
+            <h2 class="card-title">Muscle groups</h2>
+            <p class="item-meta">Completed sets in this period</p>
+          </div>
+        </div>
+        ${distribution(muscles)}
+      </section>
+
+      <section class="card">
+        <div class="cal-head">
+          <button class="btn-icon" data-cal-nav="-1" aria-label="Previous month">${icon('chevronLeft', { size: 18 })}</button>
+          <strong style="font-size:14.5px">${esc(calendar.title)}</strong>
+          <button class="btn-icon" data-cal-nav="1" aria-label="Next month" ${canGoNext ? '' : 'disabled'}>${icon(
+            'chevronRight',
+            { size: 18 }
+          )}</button>
+        </div>
+        <div class="cal-dow">
+          ${[1, 2, 3, 4, 5, 6, 0].map((day) => `<span>${WEEKDAYS_SHORT[day][0]}</span>`).join('')}
+        </div>
+        <div class="cal-grid">
+          ${calendar.cells
+            .map((cell) => {
+              if (!cell.inMonth) return '<div class="cal-cell blank"></div>';
+              const future = cell.key > today;
+              // today is not "missed" until it is over
+              const status =
+                cell.key === today && cell.status === 'missed' ? 'scheduled' : cell.status;
+              const title = `${formatDate(cell.key, { weekday: 'short', day: 'numeric', month: 'short' })}: ${
+                status === 'completed'
+                  ? cell.workout || 'Workout'
+                  : status === 'missed'
+                    ? 'Missed workout'
+                    : status === 'scheduled'
+                      ? 'Scheduled workout'
+                      : 'Rest day'
+              }`;
+              return `<button class="cal-cell ${cell.isToday ? 'is-today' : ''} ${
+                future ? 'is-future' : ''
+              }" data-date="${cell.key}" data-status="${status}" aria-label="${esc(title)}"
+                title="${esc(title)}">${parseKey(cell.key).getDate()}</button>`;
+            })
+            .join('')}
+        </div>
+        <div class="cal-legend">
+          <span><i class="legend-dot" style="background:var(--accent)"></i>Completed</span>
+          <span><i class="legend-dot" style="background:var(--accent-soft)"></i>Scheduled</span>
+          <span><i class="legend-dot" style="background:var(--red-soft)"></i>Missed</span>
+          <span><i class="legend-dot" style="background:var(--surface-3)"></i>Rest</span>
+        </div>
+        <p class="tiny muted" style="margin-top:10px">Tap any date to see the exercises, sets and weights.</p>
+      </section>
+
+      <section class="card">
+        <div class="between" style="margin-bottom:8px">
+          <div>
+            <h2 class="card-title">History</h2>
+            <p class="item-meta">${history.length} saved workout${history.length === 1 ? '' : 's'}</p>
+          </div>
+        </div>
+        ${
+          visibleHistory.length
+            ? `<div>${visibleHistory
+                .map((entry) => {
+                  const date = parseKey(entry.key);
+                  return `<div class="history-row">
+                    <button class="date-badge" data-open-day="${entry.key}" aria-label="Open ${esc(entry.name)}">
+                      <span class="d">${date.getDate()}</span>
+                      <span class="m">${esc(
+                        new Intl.DateTimeFormat('en-GB', { month: 'short' }).format(date).replace('.', '')
+                      )}</span>
+                    </button>
+                    <button class="item-main" data-open-day="${entry.key}" style="background:none;text-align:left">
+                      <span class="item-name" style="display:block">${esc(entry.name)}</span>
+                      <span class="item-meta" style="display:block">${entry.setsDone} ${
+                        entry.setsDone === 1 ? 'set' : 'sets'
+                      }${
+                        entry.volume ? ` · ${esc(volumeLabel(state, entry.volume))}` : ''
+                      }${entry.durationSec ? ` · ${esc(formatDuration(entry.durationSec))}` : ''}</span>
+                    </button>
+                    <button class="btn-icon plain" data-history-menu="${entry.key}"
+                      aria-label="More for ${esc(entry.name)}">${icon('dots', { size: 18 })}</button>
+                  </div>`;
+                })
+                .join('')}</div>
+            ${history.length > 8 ? `<button class="btn ghost block" style="margin-top:10px" data-toggle-history>${
+              showAllHistory ? 'Show less' : `Show all ${history.length}`
+            }</button>` : ''}`
+            : `<p class="hint" style="padding:8px 0">No workouts saved yet. Start one from the Workouts tab.</p>`
+        }
+      </section>
+    </div>`;
+
+  view.onchange = (event) => {
+    const select = event.target.closest('[data-exercise]');
+    if (!select) return;
+    selectedExercise = select.value;
+    requestRender();
+  };
+
+  view.onclick = (event) => {
+    const target = event.target;
+
+    const rangeButton = target.closest('[data-range]');
+    if (rangeButton) {
+      if (rangeButton.dataset.range === range) return;
+      range = rangeButton.dataset.range;
+      requestRender();
+      return;
+    }
+
+    const nav = target.closest('[data-cal-nav]');
+    if (nav) {
+      const next = addMonths(monthKey, Number(nav.dataset.calNav));
+      if (next <= startOfMonth(todayKey())) monthKey = next;
+      requestRender();
+      return;
+    }
+
+    const day = target.closest('[data-open-day]');
+    if (day) {
+      openDaySheet(day.dataset.openDay);
+      return;
+    }
+
+    const dateCell = target.closest('[data-date]');
+    if (dateCell) {
+      openDaySheet(dateCell.dataset.date);
+      return;
+    }
+
+    const menu = target.closest('[data-history-menu]');
+    if (menu) {
+      openWorkoutMenu(menu.dataset.historyMenu);
+      return;
+    }
+
+    if (target.closest('[data-log-weight]')) {
+      openBodyweightSheet();
+      return;
+    }
+    if (target.closest('[data-remove-weight]')) {
+      removeBodyweight(todayKey());
+      toast('Today’s weight removed.');
+      return;
+    }
+    if (target.closest('[data-toggle-prs]')) {
+      showAllPrs = !showAllPrs;
+      requestRender();
+      return;
+    }
+    if (target.closest('[data-toggle-history]')) {
+      showAllHistory = !showAllHistory;
+      requestRender();
+    }
+  };
+}

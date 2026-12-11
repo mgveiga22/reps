@@ -1,5 +1,5 @@
 // Offline support. Bump CACHE when the app files change.
-const CACHE = 'reps-cache-v3';
+const CACHE = 'reps-cache-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -9,22 +9,24 @@ const ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon.svg',
-  './js/app.js',
-  './js/actions.js',
-  './js/date.js',
-  './js/heatmap.js',
-  './js/icons.js',
-  './js/reminders.js',
-  './js/router.js',
-  './js/selectors.js',
-  './js/store.js',
-  './js/theme.js',
-  './js/ui.js',
-  './js/views/habits.js',
-  './js/views/home.js',
-  './js/views/profile.js',
-  './js/views/shared.js',
-  './js/views/workouts.js',
+  './js/app.js?v=2',
+  './js/actions.js?v=2',
+  './js/chart.js?v=2',
+  './js/date.js?v=2',
+  './js/icons.js?v=2',
+  './js/reminders.js?v=2',
+  './js/rest.js?v=2',
+  './js/router.js?v=2',
+  './js/selectors.js?v=2',
+  './js/store.js?v=2',
+  './js/theme.js?v=2',
+  './js/ui.js?v=2',
+  './js/views/home.js?v=2',
+  './js/views/progress.js?v=2',
+  './js/views/session.js?v=2',
+  './js/views/settings.js?v=2',
+  './js/views/shared.js?v=2',
+  './js/views/workouts.js?v=2',
 ];
 
 self.addEventListener('install', (event) => {
@@ -42,6 +44,17 @@ self.addEventListener('activate', (event) => {
       .keys()
       .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const client = list[0];
+      if (client) return client.focus();
+      return self.clients.openWindow('./');
+    })
   );
 });
 

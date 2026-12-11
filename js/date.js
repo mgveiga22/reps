@@ -67,10 +67,6 @@ export function startOfWeek(key) {
   return addDays(key, -((weekdayOf(key) + 6) % 7));
 }
 
-export function endOfWeek(key) {
-  return addDays(startOfWeek(key), 6);
-}
-
 export function startOfMonth(key) {
   const d = parseKey(key);
   return dateKey(new Date(d.getFullYear(), d.getMonth(), 1, 12));
@@ -92,16 +88,14 @@ export function daysBetween(fromKey, toKey) {
   return Math.round((parseKey(toKey) - parseKey(fromKey)) / 86400000);
 }
 
-/** Monday-first calendar grid: 6 weeks of 7 cells (null for padding). */
+/** Monday-first calendar grid: 42 cells (6 weeks) covering the month. */
 export function monthGrid(key) {
   const first = startOfMonth(key);
   const lead = (weekdayOf(first) + 6) % 7;
-  const total = 42;
   const cells = [];
-  for (let i = 0; i < total; i++) {
-    const offset = i - lead;
+  for (let i = 0; i < 42; i++) {
     const d = parseKey(first);
-    d.setDate(d.getDate() + offset);
+    d.setDate(d.getDate() + (i - lead));
     cells.push(dateKey(d));
   }
   return {
@@ -109,7 +103,6 @@ export function monthGrid(key) {
     year: parseKey(first).getFullYear(),
     first,
     last: endOfMonth(key),
-    showSixthWeek: cells.slice(35).some((k) => parseKey(k).getMonth() === parseKey(first).getMonth()),
     cells,
   };
 }
@@ -131,15 +124,20 @@ export function formatDayMonth(key) {
   return formatDate(key, { day: 'numeric', month: 'long' });
 }
 
+/** "Mon 12 May" */
+export function formatShort(key) {
+  return formatDate(key, { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
 export function relativeDay(key, today = todayKey()) {
   if (key === today) return 'Today';
   if (key === addDays(today, -1)) return 'Yesterday';
   if (key === addDays(today, 1)) return 'Tomorrow';
-  return formatLong(key);
+  return formatShort(key);
 }
 
 export function greeting(hour = new Date().getHours()) {
-  if (hour < 5) return 'Late night';
+  if (hour < 5) return 'Good night';
   if (hour < 12) return 'Good morning';
   if (hour < 18) return 'Good afternoon';
   return 'Good evening';
@@ -163,4 +161,20 @@ export function minutesOf(hhmm) {
   if (!/^\d{2}:\d{2}$/.test(hhmm || '')) return null;
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
+}
+
+/** 3725 -> "1h 02m", 620 -> "10 min" */
+export function formatDuration(totalSeconds) {
+  const s = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  if (s < 60) return `${s}s`;
+  const minutes = Math.round(s / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours}h ${pad2(rest)}m` : `${hours}h`;
+}
+
+export function clockSeconds(totalSeconds) {
+  const s = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
 }

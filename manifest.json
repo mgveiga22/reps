@@ -1,13 +1,13 @@
 {
-  "name": "Reps — Gym & Habit Tracker",
+  "name": "Reps — Training & Habits",
   "short_name": "Reps",
-  "description": "A quiet gym and habit tracker for two people. Offline, private, no account.",
+  "description": "A calm, private training and habit tracker. Offline, no account.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f2f2f7",
-  "theme_color": "#f2f2f7",
+  "background_color": "#f5f5f7",
+  "theme_color": "#f5f5f7",
   "categories": ["health", "fitness", "lifestyle"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

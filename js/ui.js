@@ -1,6 +1,6 @@
-// UI primitives: escaping, toasts, sheets, confirm dialogs.
-import { icon } from './icons.js';
-export { icon } from './icons.js';
+// UI primitives: escaping, toasts, sheets, confirm dialogs, small widgets.
+import { icon } from './icons.js?v=2';
+export { icon } from './icons.js?v=2';
 
 export function esc(value) {
   return String(value ?? '')
@@ -17,7 +17,8 @@ let lastFocus = null;
 
 /**
  * Open a bottom sheet.
- * @param {{title:string, subtitle?:string, body:string, actions?:string, onMount?:(root:HTMLElement, close:()=>void)=>void, dismissible?:boolean}} opts
+ * @param {{title:string, subtitle?:string, body:string, actions?:string,
+ *   onMount?:(root:HTMLElement, close:()=>void)=>void, dismissible?:boolean}} opts
  */
 export function openSheet(opts) {
   closeSheet({ silent: true });
@@ -64,12 +65,10 @@ export function openSheet(opts) {
   if (opts.onMount) {
     sheetCleanup = opts.onMount(sheet, close) || null;
   }
-  // focus first field, but not on touch devices (avoids keyboard jump)
   const field = sheet.querySelector('input, textarea, select');
   if (field && window.matchMedia('(hover: hover)').matches) {
     setTimeout(() => field.focus({ preventScroll: true }), 60);
   }
-  // keep this listener removable with the sheet
   const prevCleanup = sheetCleanup;
   sheetCleanup = () => {
     document.removeEventListener('keydown', onKey);
@@ -162,13 +161,9 @@ export function toast(message) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
-/** Ask the app shell to re-render (used for view-only state like graph mode). */
+/** Ask the app shell to re-render (used for view-only state like a graph range). */
 export function requestRender() {
   window.dispatchEvent(new Event('reps:render'));
-}
-
-export function emptyState(text) {
-  return `<div class="empty">${esc(text)}</div>`;
 }
 
 export function pct(part, total) {
@@ -176,10 +171,18 @@ export function pct(part, total) {
   return Math.round((part / total) * 100);
 }
 
+export function haptic(ms = 8) {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    /* haptics are optional */
+  }
+}
+
 export function ring(value, { size = 62, stroke = 6, label = null } = {}) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
-  const clamped = Math.max(0, Math.min(100, value));
+  const clamped = Math.max(0, Math.min(100, Number(value) || 0));
   const offset = c - (clamped / 100) * c;
   return `
     <div class="ring" style="width:${size}px;height:${size}px">
@@ -192,13 +195,25 @@ export function ring(value, { size = 62, stroke = 6, label = null } = {}) {
     </div>`;
 }
 
-/** Bind a tap handler that also works from keyboard. */
-export function onTap(el, handler) {
-  el.addEventListener('click', handler);
-  el.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      handler(e);
-    }
+/** Number with a thin space for thousands, no trailing ".0". */
+export function fmtNumber(value, digits = 0) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '0';
+  return n.toLocaleString('en-GB', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: digits,
   });
+}
+
+/** A small row of week-day toggles. Returns markup; bind with data-day. */
+export function weekdayPicker(selected = [0, 1, 2, 3, 4, 5, 6]) {
+  const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  return `<div class="day-picker">${order
+    .map(
+      (day, index) =>
+        `<button type="button" class="day-toggle ${selected.includes(day) ? 'on' : ''}"
+          data-day="${day}" aria-pressed="${selected.includes(day)}">${labels[index]}</button>`
+    )
+    .join('')}</div>`;
 }
