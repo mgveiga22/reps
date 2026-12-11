@@ -1,6 +1,6 @@
 // Persistence + schema for all personal data (one user, many settings).
 // One LocalStorage key holds everything. Old v1 (two profiles) is migrated once.
-import { isValidKey, todayKey } from './date.js?v=2';
+import { isValidKey, todayKey } from './date.js?v=3';
 
 // Appearance defaults are duplicated here as plain values so the store never
 // imports the theme module (that would create a circular dependency).

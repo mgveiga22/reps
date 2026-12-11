@@ -1,6 +1,6 @@
 // Appearance: theme choice, accent colour and button colour.
 // The values live in the saved state so they travel with a backup.
-import { getState } from './store.js?v=2';
+import { getState } from './store.js?v=3';
 
 export const PALETTES = [
   { id: 'blue', name: 'Blue', accent: '#0a84ff', button: '#0a84ff' },

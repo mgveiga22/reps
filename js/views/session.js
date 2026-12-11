@@ -1,5 +1,5 @@
 // Live workout. Every tap saves at once; nothing is lost if the app closes.
-import { getState } from '../store.js?v=2';
+import { getState } from '../store.js?v=3';
 import {
   e1rm,
   fmtWeight,
@@ -7,7 +7,7 @@ import {
   previousPerformance,
   toDisplayWeight,
   unitLabel,
-} from '../selectors.js?v=2';
+} from '../selectors.js?v=3';
 import {
   addSessionExercise,
   addSet,
@@ -25,12 +25,12 @@ import {
   skipSessionExercise,
   toggleDropSet,
   toggleSet,
-} from '../actions.js?v=2';
-import { startRest, stopRest } from '../rest.js?v=2';
-import { clockSeconds, relativeDay } from '../date.js?v=2';
-import { confirmDialog, esc, haptic, icon, openSheet, toast } from '../ui.js?v=2';
-import { navigate } from '../router.js?v=2';
-import { openExercisePicker, openRestPicker, openTextSheet } from './shared.js?v=2';
+} from '../actions.js?v=3';
+import { startRest, stopRest } from '../rest.js?v=3';
+import { clockSeconds, relativeDay } from '../date.js?v=3';
+import { confirmDialog, esc, haptic, icon, openSheet, toast } from '../ui.js?v=3';
+import { navigate } from '../router.js?v=3';
+import { openExercisePicker, openRestPicker, openTextSheet } from './shared.js?v=3';
 
 // Values typed but not yet committed, so a repaint never eats a keystroke.
 const pending = new Map();

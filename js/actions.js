@@ -8,9 +8,9 @@ import {
   uid,
   starterSplit,
   MUSCLES,
-} from './store.js?v=2';
-import { isValidKey, todayKey } from './date.js?v=2';
-import { planForDate, previousPerformance, activeSplit } from './selectors.js?v=2';
+} from './store.js?v=3';
+import { isValidKey, todayKey } from './date.js?v=3';
+import { planForDate, previousPerformance, activeSplit } from './selectors.js?v=3';
 
 const cleanName = (value, max = 80) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const cleanNote = (value, max = 600) => String(value ?? '').trim().slice(0, max);

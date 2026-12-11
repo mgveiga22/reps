@@ -55,7 +55,7 @@ All paths are relative, so the app also works from a repository subpath.
 When you change any JavaScript file, bump the version in two places so browsers and the
 service worker never mix old and new modules:
 
-1. `?v=2` in the imports and in `index.html` (`js/app.js?v=2`).
+1. `?v=3` in the imports and in `index.html` (`js/app.js?v=3`).
 2. `CACHE` in `sw.js` (`reps-cache-v6`).
 
 ## Limits

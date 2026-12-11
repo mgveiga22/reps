@@ -1,6 +1,6 @@
 // UI primitives: escaping, toasts, sheets, confirm dialogs, small widgets.
-import { icon } from './icons.js?v=2';
-export { icon } from './icons.js?v=2';
+import { icon } from './icons.js?v=3';
+export { icon } from './icons.js?v=3';
 
 export function esc(value) {
   return String(value ?? '')

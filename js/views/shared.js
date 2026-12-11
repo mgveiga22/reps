@@ -1,5 +1,5 @@
 // Shared building blocks used by more than one screen.
-import { getState, HABIT_ICONS } from '../store.js?v=2';
+import { getState, HABIT_ICONS } from '../store.js?v=3';
 import {
   daySummary,
   fmtWeight,
@@ -9,8 +9,8 @@ import {
   habitValue,
   initials,
   unitLabel,
-} from '../selectors.js?v=2';
-import { addHabit, adjustHabit, removeHabit, setBodyweight, toggleHabit, updateHabit } from '../actions.js?v=2';
+} from '../selectors.js?v=3';
+import { addHabit, adjustHabit, removeHabit, setBodyweight, toggleHabit, updateHabit } from '../actions.js?v=3';
 import {
   formatDate,
   formatDayMonth,
@@ -20,9 +20,9 @@ import {
   timeLabel,
   todayKey,
   WEEKDAYS_SHORT,
-} from '../date.js?v=2';
-import { confirmDialog, esc, icon, openSheet, toast, weekdayPicker } from '../ui.js?v=2';
-import { addMonths, startOfMonth, parseKey } from '../date.js?v=2';
+} from '../date.js?v=3';
+import { confirmDialog, esc, icon, openSheet, toast, weekdayPicker } from '../ui.js?v=3';
+import { addMonths, startOfMonth, parseKey } from '../date.js?v=3';
 
 export const REST_CHOICES = [30, 45, 60, 90, 120, 180];
 

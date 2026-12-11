@@ -1,5 +1,5 @@
 // Progress — statistics, charts, personal records and history.
-import { getState } from '../store.js?v=2';
+import { getState } from '../store.js?v=3';
 import {
   RANGES,
   bodyweightSeries,
@@ -22,12 +22,12 @@ import {
   volumeSeries,
   workoutHistory,
   workoutStreak,
-} from '../selectors.js?v=2';
-import { deleteWorkout, removeBodyweight, saveWorkoutNotes, setBodyweight } from '../actions.js?v=2';
-import { addMonths, formatDate, formatDuration, parseKey, startOfMonth, todayKey, WEEKDAYS_SHORT } from '../date.js?v=2';
-import { confirmDialog, esc, fmtNumber, icon, openSheet, requestRender, toast } from '../ui.js?v=2';
-import { barChart, bindCharts, distribution, lineChart } from '../chart.js?v=2';
-import { openDaySheet, openHabitSheet, openTextSheet } from './shared.js?v=2';
+} from '../selectors.js?v=3';
+import { deleteWorkout, removeBodyweight, saveWorkoutNotes, setBodyweight } from '../actions.js?v=3';
+import { addMonths, formatDate, formatDuration, parseKey, startOfMonth, todayKey, WEEKDAYS_SHORT } from '../date.js?v=3';
+import { confirmDialog, esc, fmtNumber, icon, openSheet, requestRender, toast } from '../ui.js?v=3';
+import { barChart, bindCharts, distribution, lineChart } from '../chart.js?v=3';
+import { openDaySheet, openHabitSheet, openTextSheet } from './shared.js?v=3';
 
 let range = 'month';
 let selectedExercise = null;

@@ -1,6 +1,6 @@
 // Workouts: programs (splits), the weekly plan, and the exercise library.
-import { getState, MUSCLES, EQUIPMENT } from '../store.js?v=2';
-import { activeSplit, planForDate, weekOverview } from '../selectors.js?v=2';
+import { getState, MUSCLES, EQUIPMENT } from '../store.js?v=3';
+import { activeSplit, planForDate, weekOverview } from '../selectors.js?v=3';
 import {
   addDayExercise,
   addLibraryExercise,
@@ -18,12 +18,12 @@ import {
   updateDay,
   updateDayExercise,
   updateLibraryExercise,
-} from '../actions.js?v=2';
-import { WEEKDAYS, WEEKDAYS_SHORT, todayKey } from '../date.js?v=2';
-import { confirmDialog, esc, icon, openSheet, toast } from '../ui.js?v=2';
-import { openDaySheet, openExercisePicker, openTextSheet } from './shared.js?v=2';
-import { distribution } from '../chart.js?v=2';
-import { navigate } from '../router.js?v=2';
+} from '../actions.js?v=3';
+import { WEEKDAYS, WEEKDAYS_SHORT, todayKey } from '../date.js?v=3';
+import { confirmDialog, esc, icon, openSheet, toast } from '../ui.js?v=3';
+import { openDaySheet, openExercisePicker, openTextSheet } from './shared.js?v=3';
+import { distribution } from '../chart.js?v=3';
+import { navigate } from '../router.js?v=3';
 
 const REST_OPTIONS = [0, 30, 45, 60, 90, 120, 180, 240];
 

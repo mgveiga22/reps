@@ -1,5 +1,5 @@
 // Home — today at a glance: the workout, the habits, the week.
-import { backupDue, getState, snoozeBackup } from '../store.js?v=2';
+import { backupDue, getState, snoozeBackup } from '../store.js?v=3';
 import {
   exerciseStats,
   habitDayProgress,
@@ -16,8 +16,8 @@ import {
   unitLabel,
   weekOverview,
   workoutStreak,
-} from '../selectors.js?v=2';
-import { discardWorkout, startEmptyWorkout, startWorkout } from '../actions.js?v=2';
+} from '../selectors.js?v=3';
+import { discardWorkout, startEmptyWorkout, startWorkout } from '../actions.js?v=3';
 import {
   formatDate,
   formatDuration,
@@ -28,9 +28,9 @@ import {
   startOfWeek,
   todayKey,
   WEEKDAYS_MIN,
-} from '../date.js?v=2';
-import { confirmDialog, esc, fmtNumber, icon, toast } from '../ui.js?v=2';
-import { navigate } from '../router.js?v=2';
+} from '../date.js?v=3';
+import { confirmDialog, esc, fmtNumber, icon, toast } from '../ui.js?v=3';
+import { navigate } from '../router.js?v=3';
 import {
   avatarHTML,
   habitRowHTML,
@@ -38,7 +38,7 @@ import {
   openDaySheet,
   openHabitEditor,
   openHabitSheet,
-} from './shared.js?v=2';
+} from './shared.js?v=3';
 
 function estimateMinutes(plan) {
   const sets = plan.exercises.reduce((sum, exercise) => sum + (Number(exercise.sets) || 0), 0);

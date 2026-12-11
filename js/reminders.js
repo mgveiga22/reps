@@ -1,8 +1,8 @@
 // Reminders. Honest limits: a static site can only remind while it is open.
-import { getState } from './store.js?v=2';
-import { habitsForDate, habitDone, habitValue, planForDate } from './selectors.js?v=2';
-import { todayKey, nowMinutes, minutesOf, timeLabel } from './date.js?v=2';
-import { toast } from './ui.js?v=2';
+import { getState } from './store.js?v=3';
+import { habitsForDate, habitDone, habitValue, planForDate } from './selectors.js?v=3';
+import { todayKey, nowMinutes, minutesOf, timeLabel } from './date.js?v=3';
+import { toast } from './ui.js?v=3';
 
 const firedKey = (id) => `reps.notified.${id}`;
 

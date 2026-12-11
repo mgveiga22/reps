@@ -10,7 +10,7 @@ import {
   todayKey,
   weekdayOf,
   MONTHS_SHORT,
-} from './date.js?v=2';
+} from './date.js?v=3';
 
 const LB = 2.20462;
 

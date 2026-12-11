@@ -1,13 +1,13 @@
 // Settings: personalisation, appearance, workouts, habits, notifications, data.
-import { GOALS, buildBackup, lastBackup, markBackup, parseBackup, replaceState } from '../store.js?v=2';
-import { resetAllData, resetHistory, setSettings, updateHabit } from '../actions.js?v=2';
-import { workoutHistory } from '../selectors.js?v=2';
-import { notificationState, requestNotificationPermission } from '../reminders.js?v=2';
-import { PALETTES } from '../theme.js?v=2';
-import { confirmDialog, esc, icon, openSheet, requestRender, toast } from '../ui.js?v=2';
-import { formatDate, timeLabel, todayKey, WEEKDAYS_SHORT } from '../date.js?v=2';
-import { navigate } from '../router.js?v=2';
-import { avatarHTML, openHabitEditor, openRestPicker, openTextSheet } from './shared.js?v=2';
+import { GOALS, buildBackup, lastBackup, markBackup, parseBackup, replaceState } from '../store.js?v=3';
+import { resetAllData, resetHistory, setSettings, updateHabit } from '../actions.js?v=3';
+import { workoutHistory } from '../selectors.js?v=3';
+import { notificationState, requestNotificationPermission } from '../reminders.js?v=3';
+import { PALETTES } from '../theme.js?v=3';
+import { confirmDialog, esc, icon, openSheet, requestRender, toast } from '../ui.js?v=3';
+import { formatDate, timeLabel, todayKey, WEEKDAYS_SHORT } from '../date.js?v=3';
+import { navigate } from '../router.js?v=3';
+import { avatarHTML, openHabitEditor, openRestPicker, openTextSheet } from './shared.js?v=3';
 
 const GOAL_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
