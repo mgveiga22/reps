@@ -1,9 +1,9 @@
 // Offline support. Bump CACHE when the app files change.
-const CACHE = 'reps-cache-v7';
+const CACHE = 'reps-cache-v8';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css',
+  './css/styles.css?v=3',
   './manifest.json',
   './icons/icon-180.png',
   './icons/icon-192.png',
